@@ -37,7 +37,7 @@ jobs:
       - run: ./test.sh
 
       # Copies and searches on several cores, in 50 other orders.
-      - run: binx test tests/orders_test.bx --seeds 50 --timeout 60000
+      - run: binx test tests/orders_test.bx --seeds 50 --timeout 120
 
       # The example still runs.
       - run: cd examples && binx run montreal.bx
