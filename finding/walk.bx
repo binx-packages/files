@@ -176,7 +176,7 @@ type Walk {
   // The rules in a file that another process found.
   fn level(self, file: Bytes, from: Int) -> Level {
     let any_case = self.repo.any_case or self.plan.set.any_case
-    let found = repository.rules_in(file, any_case, self.plan.set.largest_ignore) ?? none
+    let found = repository.rules_in(file, any_case, self.plan.set.largest_ignore) catch _ { none }
     Level(file, from, found ?? glob.rules(""))
   }
 
