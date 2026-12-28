@@ -8,11 +8,6 @@ from the list in the crate `ignore` of ripgrep, version 0.4.35, by Andrew Gallan
 That one is in the public domain (the Unlicense) or under the MIT License, as you
 prefer: https://github.com/BurntSushi/ripgrep
 
-patterns/cases.bx, which letters are each other's capitals, was made from the
-Unicode Character Database, copyright Unicode, Inc., under the Unicode License:
-https://www.unicode.org/license.txt
-
-Used by the tests only, and made by programs in tools/: tests/data/git.txt holds
-what Git 2.39.1 answers about random trees, and tests/data/globs.txt what the Go
-package doublestar 4.10 and the Rust crate globset 0.4 both answer about random
-patterns. No code of these is in this product.
+Used by the tests only: tests/data/git.txt holds what Git 2.39.1 answers about 250
+random trees. The package glob has the program that made it. No code of Git is in
+this product.

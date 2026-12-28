@@ -1,6 +1,5 @@
 //! The same work as speed.bx, with what Rust programs use for it.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs};
@@ -13,16 +12,6 @@ fn ms(what: &str, mut work: impl FnMut() -> usize) {
         best = best.min(start.elapsed());
     }
     println!("{what}|Rust|{}|{count}", best.as_nanos() as f64 / 1e6);
-}
-
-fn each(what: &str, paths: &[&str], ask: impl Fn(&str) -> bool) {
-    let (mut best, mut count) = (Duration::MAX, 0);
-    for _ in 0..5 {
-        let start = Instant::now();
-        count = paths.iter().filter(|p| ask(p)).count();
-        best = best.min(start.elapsed());
-    }
-    println!("{what}|Rust|{}|{count}", best.as_nanos() as f64 / paths.len() as f64);
 }
 
 fn walker(top: &str) -> ignore::WalkBuilder {
@@ -52,22 +41,6 @@ fn main() {
     });
     ms("glob **/*.bx (ms)", || glob::glob(&format!("{top}/**/*.bx")).unwrap().map(Result::unwrap).count());
     ms("size of a folder (ms)", || fs_extra::dir::get_size(top).unwrap() as usize);
-
-    let text = fs::read_to_string(format!("{top}.txt")).unwrap();
-    let paths: Vec<&str> = text.lines().collect();
-    let glob = |p: &str| globset::GlobBuilder::new(p).literal_separator(true).build().unwrap();
-    let one = glob("**/order*/*_{tax,mail}[0-9].bx").compile_matcher();
-    each("one pattern (ns a path)", &paths, |p| one.is_match(p));
-    let mut many = globset::GlobSetBuilder::new();
-    for line in fs::read_to_string(format!("{top}-patterns.txt")).unwrap().lines() {
-        many.add(glob(line));
-    }
-    let many = many.build().unwrap();
-    each("100 patterns at once (ns a path)", &paths, |p| many.is_match(p));
-    let (rules, _) = ignore::gitignore::Gitignore::new(Path::new(top).join(".gitignore"));
-    each("a .gitignore of 38 rules (ns a path)", &paths, |p| {
-        rules.matched_path_or_any_parents(p, false).is_ignore()
-    });
 
     let mut n = 0;
     let options = fs_extra::dir::CopyOptions::new().copy_inside(true);

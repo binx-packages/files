@@ -68,24 +68,24 @@ type Copied {
 }
 
 type Copying {
-  from: Finder
-  root: String
-  to: String
-  moves: Bool = false
-  whole: Bool = false // everything in it: a move can then be one step
-  on_file: Existing = Replace
-  on_folder: ExistingFolder = Merge
-  on_link: Links = Keep
-  permissions: Bool = true
-  times: Bool = true
-  owner: Bool = false
-  sync: Bool = false
-  share: Bool = true
-  counts: Bool = false
-  tells: (fn(Progress) -> Bool)? = none
-  names: (fn(String) -> String)? = none
-  processes: Int = 1
-  skips: Bool = false
+  private from: Finder
+  private root: String
+  private to: String
+  private moves: Bool
+  private whole: Bool // everything in it: a move can then be one step
+  private on_file: Existing = Replace
+  private on_folder: ExistingFolder = Merge
+  private on_link: Links = Keep
+  private permissions: Bool = true
+  private times: Bool = true
+  private owner: Bool = false
+  private sync: Bool = false
+  private share: Bool = true
+  private counts: Bool = false
+  private tells: (fn(Progress) -> Bool)? = none
+  private names: (fn(String) -> String)? = none
+  private processes: Int = 1
+  private skips: Bool = false
 
   // ------------------------------------------------ settings
 
@@ -341,6 +341,11 @@ fn make_parents(path: Bytes) -> ! {
     }
     i -= 1
   }
+}
+
+// `whole`: everything in it, so that a move can be one step.
+fn copying(from: Finder, root: String, to: String, moves: Bool, whole: Bool) -> Copying {
+  Copying(from: from, root: root, to: to, moves: moves, whole: whole)
 }
 
 // A folder can't be copied into itself: there would always be more to copy.

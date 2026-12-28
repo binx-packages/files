@@ -1,7 +1,9 @@
 {
   "name": "files",
   "license": "Apache-2.0",
-  "dependencies": {},
+  "dependencies": {
+    "glob": "../glob"
+  },
   "c": {
     "parallel": true
   }

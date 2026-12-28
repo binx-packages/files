@@ -14,9 +14,8 @@
 
 import finding.plan.{Plan}
 import finding.sorting
-import ignoring.levels.{Level}
+import glob.{Level}
 import ignoring.repository.{Repository}
-import ignoring.rules
 import paths.paths
 import places.disk.{Info}
 import places.entry.{Entry}
@@ -77,40 +76,40 @@ type Walk {
 
   // The folder to go into before anything else: that of `entry`.
   waiting: Entry? = none
-  given: Int = 0
+  private given: Int = 0
 
   // The folder it's in: what it holds, as text or in another order as a list,
   // and how far it is.
-  text: String = ""
-  at: Int = 0
-  sorted: List[Entry] = []
-  next_one: Int = 0
-  depth: Int = 0      // of what is in the folder
-  prefix: Int = 0     // the size of the folder's path with its `/`
-  raw_prefix: Int = 0 // the same when it isn't UTF-8
+  private text: String = ""
+  private at: Int = 0
+  private sorted: List[Entry] = []
+  private next_one: Int = 0
+  private depth: Int = 0      // of what is in the folder
+  private prefix: Int = 0     // the size of the folder's path with its `/`
+  private raw_prefix: Int = 0 // the same when it isn't UTF-8
   levels: List[Level] = []
   own: Bool = false   // it's in a repository inside the first one
-  after: Entry? = none // the folder itself, when it comes after what it holds
+  private after: Entry? = none // the folder itself, when it comes after what it holds
   disk: Int = 0
   number: Int = 0
-  above: List[Frame] = []
+  private above: List[Frame] = []
 
   // Of the root it's in.
-  root: Int = -1
-  start: Int = 0
+  private root: Int = -1
+  private start: Int = 0
   raw_start: Int = 0
-  root_disk: Int = -1
-  repo: Repository
-  first: List[Level] = []
-  last: List[Level] = []
-  seen: Map[String, Bool] = {} // folders gone into, with `once`
+  private root_disk: Int = -1
+  private repo: Repository
+  private first: List[Level] = []
+  private last: List[Level] = []
+  private seen: Map[String, Bool] = {} // folders gone into, with `once`
 
   // For `look_into`.
-  chain: List[Int] = []
+  private chain: List[Int] = []
   items: List[Item] = []
 
   // What `parse` read last.
-  read: Entry
+  private read: Entry
 
   // Finds the next one, to `entry`.
   var fn next(self) {
@@ -178,7 +177,7 @@ type Walk {
   fn level(self, file: Bytes, from: Int) -> Level {
     let any_case = self.repo.any_case or self.plan.set.any_case
     let found = repository.rules_in(file, any_case, self.plan.set.largest_ignore) ?? none
-    Level(file, from, found ?? rules.read("".to_bytes(), false, 0))
+    Level(file, from, found ?? glob.rules(""))
   }
 
   // Everything in this folder, to `items`, without going further: for searches
@@ -238,7 +237,7 @@ type Walk {
     self.own = false
     self.root_disk = known.disk
     self.repo = Repository(lead: "".to_bytes())
-    let name = rules.name_at(path)
+    let name = paths.name_at(path)
     if known.kind != disk.Folder {
       self.start = shown.len() - paths.shown(path.slice(name, path.len())).len()
       self.offer(Entry(shown, known.kind, 0, self.start, is_link, bytes, known))
@@ -482,18 +481,18 @@ type Walk {
       return true
     }
     let raw = e.raw()
-    var says = levels.ignored(self.first, raw, self.raw_prefix, folder)
-    if says == 0 {
-      says = levels.ignored(self.levels, raw, self.raw_prefix, folder)
+    var says = glob.decide(self.first, raw, folder)
+    if says == glob.Unsaid {
+      says = glob.decide(self.levels, raw, folder)
     }
-    if says == 0 and self.repo.above.len() > 0 and not self.own {
-      let whole = self.repo.lead + raw.slice(self.raw_start, raw.len())
-      says = levels.ignored(self.repo.above, whole, whole.len() - raw.len() + self.raw_prefix, folder)
+    if says == glob.Unsaid and self.repo.above.len() > 0 and not self.own {
+      let inside = raw.slice(self.raw_start, raw.len())
+      says = glob.decide(self.repo.above, self.repo.lead + inside, folder)
     }
-    if says == 0 {
-      says = levels.ignored(self.last, raw, self.raw_prefix, folder)
+    if says == glob.Unsaid {
+      says = glob.decide(self.last, raw, folder)
     }
-    says == 1
+    says == glob.Ignored
   }
 
   // Whether a link leads to a folder that the walk is in.

@@ -5,14 +5,9 @@
   .git/info/exclude; and core.ignorecase of its settings.
 */
 
-import ignoring.levels.{Level}
-import ignoring.rules.{Rules}
+import glob.{Level, Rules}
 import paths.paths
 import places.disk
-
-// The most memory for the table of one ignore file, in numbers of 8 bytes. A
-// longer file has several.
-let TABLE = 65_536
 
 type Repository {
   found: Bool = false
@@ -59,7 +54,7 @@ fn rules_in(path: Bytes, any_case: Bool, largest: Int) -> Rules?! {
   if info.size > largest {
     return Invalid("\"{paths.shown(path)}\" has {info.size} bytes: files with rules can have {largest}")
   }
-  rules.read(disk.read_all(path), any_case, TABLE)
+  glob.rules_with(disk.read_all(path), glob.Reading(any_case))
 }
 
 private fn plus(folder: Bytes, name: String) -> Bytes {
@@ -107,7 +102,7 @@ fn of(folder: Bytes, largest: Int) -> Repository! {
   let real = disk.real(folder)
   var top = real
   while not is_there(plus(top, ".git")) {
-    let at = rules.name_at(top)
+    let at = paths.name_at(top)
     if at <= 1 and top.len() <= 1 {
       return Repository(lead: "".to_bytes())
     }

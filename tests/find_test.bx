@@ -5,6 +5,7 @@
 import files
 import finding.types
 import fs
+import glob
 import helping
 import shared
 import time
@@ -160,7 +161,7 @@ fn test_types() -> ! {
   for t in files.FileType.all() {
     let one = types.names(t)
     assert(one.len() > 0)
-    assert(helping.why(files.patterns(one)) == "", "{t}")
+    assert(helping.why(glob.patterns(one)) == "", "{t}")
   }
 }
 
@@ -245,7 +246,9 @@ fn test_glob() -> ! {
   assert_eq(files.glob("{d}/*/"), ["{d}/app", "{d}/empty", "{d}/public", "{d}/vendor"])
   assert_eq(files.glob("{d}/.git*/*"), ["{d}/.github/ci.yml"])
   assert_eq(files.glob("{d}/*hub/*"), [])
-  assert_eq(files.glob_with("{d}/*hub/*", files.Matching()), ["{d}/.github/ci.yml"])
+  helping.add(d, ["way/one/x.md", "way/two.md"])
+  assert_eq(files.glob("{d}/way/\{one/x,two\}.md"), ["{d}/way/one/x.md", "{d}/way/two.md"])
+  assert_eq(files.glob_with("{d}/*hub/*", glob.Matching()), ["{d}/.github/ci.yml"])
   assert_eq(files.glob("{d}/README.md"), ["{d}/README.md"])
   assert_eq(files.glob("{d}/README.md/"), [])
   assert_eq(files.glob("{d}/app/"), ["{d}/app"])
@@ -274,7 +277,7 @@ fn test_what_cannot_be() -> ! {
   let found = files.find_in(["tests/data", "/no/such"]).found()
   assert_eq(found.problems.len(), 1)
   assert_eq(found.problems[0].path, "/no/such")
-  assert(found.paths().contains("tests/data/globs.txt"))
+  assert(found.paths().contains("tests/data/git.txt"))
 }
 
 // The names of the folder where the program runs have no `./` before them.

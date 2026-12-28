@@ -1,12 +1,11 @@
 /*
   What bench/go and bench/rust do too, one line for each: the work, the package,
-  the time in milliseconds or nanoseconds, and a count that must be the same.
+  the time in milliseconds, and a count that must be the same.
 
     binx run speed.bx TREE SMALLER-TREE FOLDER-FOR-COPIES
 */
 
 import files
-import fs
 import os
 import time
 
@@ -26,24 +25,6 @@ fn ms(what: String, work: fn() -> Int!) -> ! {
   say(what, "{best.to_float() / 1_000_000.0}", count)
 }
 
-// Nanoseconds for one path, over all of them.
-fn each(what: String, paths: List[String], ask: fn(String) -> Bool) {
-  var best = 1_000_000_000_000
-  var count = 0
-  for _i in 0..5 {
-    let start = time.now_ns()
-    count = 0
-    for path in paths {
-      if ask(path) {
-        count += 1
-      }
-    }
-    let took = time.now_ns() - start
-    best = took < best ? took : best
-  }
-  say(what, "{best.to_float() / paths.len().to_float()}", count)
-}
-
 fn main() -> ! {
   let top = os.args()[0]
   let small = os.args()[1]
@@ -56,14 +37,6 @@ fn main() -> ! {
   ms("glob **/*.bx (ms)", fn() => files.glob("{top}/**/*.bx")?.len())
   ms("size of a folder (ms)", fn() => files.size(top))
   ms("size of a folder, 8 cores (ms)", fn() => all.cores(8).weigh()?.bytes)
-
-  let paths = fs.lines("{top}.txt")
-  let one = files.pattern("**/order*/*_\{tax,mail\}[0-9].bx")
-  each("one pattern (ns a path)", paths, fn(p) => one.matches(p))
-  let many = files.patterns(fs.lines("{top}-patterns.txt"))
-  each("100 patterns at once (ns a path)", paths, fn(p) => many.matches(p))
-  let rules = files.rules(fs.read("{top}/.gitignore"))
-  each("a .gitignore of 38 rules (ns a path)", paths, fn(p) => rules.ignores(p))
 
   ms("copy a folder (ms)", fn() => files.copy(small, "{to}/binx-{time.now_ns()}")?.files)
   let copies = files.folders(to)

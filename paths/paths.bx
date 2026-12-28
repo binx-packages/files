@@ -176,3 +176,12 @@ fn shown(path: Bytes) -> String {
     }
   }
 }
+
+// Where the name starts in a path.
+fn name_at(path: Bytes) -> Int {
+  var i = path.len()
+  while i > 0 and path.byte(i - 1) != 47 {
+    i -= 1
+  }
+  i
+}

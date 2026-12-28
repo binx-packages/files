@@ -32,10 +32,12 @@ jobs:
       - run: cargo build --release --manifest-path .compiler/Cargo.toml
       - run: echo "$PWD/.compiler/target/release" >> "$GITHUB_PATH"
 
+      # binx.json looks for glob beside this folder, until it names a version.
+      - run: git clone --depth 1 https://github.com/binx-packages/glob ../glob
       - run: ./test.sh
 
       # Copies and searches on several cores, in 50 other orders.
       - run: binx test tests/orders_test.bx --seeds 50 --timeout 60000
 
-      # The examples of the README and of examples/ still run.
+      # The example still runs.
       - run: cd examples && binx run montreal.bx

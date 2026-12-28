@@ -1,18 +1,43 @@
 /*
-  .gitignore on a disk: the trees of tests/data/git.txt made for real, and what a
-  repository adds (the files above, its own excludes, somebody's excludes for all).
+  .gitignore on a disk: trees made for real, and what a repository adds (the files
+  above, its own excludes, somebody's excludes for all).
+
+  tests/data/git.txt has 250 random trees and what `git check-ignore` answers about
+  their paths, made by the package glob: its tools/git/make.py.
 */
 
 import files
 import fs
-import git_test.{Tree}
 import helping
 import json
+
+type Tree {
+  any_case: Bool
+  ignore: Map[String, String]
+  paths: List[List[String]]
+}
+
+// The letters U+0000 to U+00FF, as the bytes they stand for.
+fn raw(text: String) -> Bytes {
+  var out: List[Byte] = []
+  var i = 0
+  while i < text.len() {
+    let b = text.byte(i)
+    if b < 0x80 {
+      out.push(b)
+      i += 1
+    } else {
+      out.push((b & 3) << 6 | (text.byte(i + 1) & 63))
+      i += 2
+    }
+  }
+  out.to_bytes()
+}
 
 // A search and the questions one by one both answer as git did.
 fn test_as_git_on_a_disk() -> ! {
   var made = 0
-  for text in fs.read("tests/data/git.txt").trim().split("\n").slice(0, 250) {
+  for text in fs.read("tests/data/git.txt").trim().split("\n") {
     let t: Tree = json.decode(text)
     if clash(t) {
       continue
@@ -24,7 +49,7 @@ fn test_as_git_on_a_disk() -> ! {
     }
     for source in t.ignore.keys() {
       fs.make_dir("{d}/{plain(source)}")
-      fs.write_bytes("{d}/{plain(source)}/.gitignore", git_test.raw(t.ignore[source] ?? ""))
+      fs.write_bytes("{d}/{plain(source)}/.gitignore", raw(t.ignore[source] ?? ""))
     }
 
     let found: Map[String, Bool] = present(files.find(d).hidden().gitignore().all())
@@ -56,7 +81,7 @@ fn present(list: List[files.Entry]) -> Map[String, Bool] {
 }
 
 fn plain(text: String) -> String {
-  git_test.raw(text).to_string() ?? panic("not text")
+  raw(text).to_string() ?? panic("not text")
 }
 
 // Two names that are one where capitals don't count (macOS).

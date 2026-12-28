@@ -15,8 +15,7 @@ import finding.types.{FileType}
 import finding.walk.{Problem, Step, Walk}
 import finding.sorting
 import finding.together
-import patterns.pattern
-import patterns.reading.{Matching}
+import glob.{Matching}
 import places.disk
 import places.entry.{Entry}
 import time
@@ -477,26 +476,21 @@ fn glob(text: String, how: Matching) -> List[String]! {
   // The folders that are written out are gone to at once.
   let folders = text.len() > 1 and text.ends_with("/")
   let whole = folders ? text.slice(0, text.len() - 1) : text
-  var base: List[String] = []
-  let names = whole.split("/")
-  var at = 0
-  while at < names.len() and pattern.pattern(names[at], how)?.is_plain() {
-    base.push(pattern.unescaped(names[at], how))
-    at += 1
-  }
-  if at == names.len() {
-    let path = base.join("/")
-    let there = disk.info(path.to_bytes(), true) catch NotFound {
-      return []
+  let pattern = glob.pattern_with(whole, how)
+  match pattern.plain_text() {
+    some(path) -> {
+      let there = disk.info(path.to_bytes(), true) catch NotFound {
+        return []
+      }
+      return folders and there.kind != disk.Folder ? [] : [path]
     }
-    return folders and there.kind != disk.Folder ? [] : [path]
+    none -> {}
   }
-  let rest = names.slice(at, names.len()).join("/")
-  var set = Settings(paths: [rest], hidden: true, how: how, any_case: how.any_case, skip_problems: true)
+  let split = pattern.split()
+  var set = Settings(paths: [split.rest], hidden: true, how: how, any_case: how.any_case, skip_problems: true)
   set.wants = folders ? plan.Folders : plan.Everything
 
   // Through links too, but not with `**`, which would go round and round.
-  set.follow = not rest.contains("**")
-  let root = base.len() == 0 ? "." : base.len() == 1 and base[0] == "" ? "/" : base.join("/")
-  Finder([root], set).paths()
+  set.follow = not split.rest.contains("**")
+  Finder([split.folder ?: "."], set).paths()
 }

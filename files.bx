@@ -14,15 +14,17 @@
     files.write("config.json", text)?             // whole, or not at all
     files.gitignore(".")?.ignores("app.log")?     // as git would say
 
-  This file is the door. The searches are in finding/, patterns in patterns/,
-  .gitignore in ignoring/, copies and changes in changing/, sizes and comparisons
-  in comparing/, names of files in paths/, and all that is asked of the system in
-  places/.
+  Patterns and the rules of .gitignore come from the package glob, which needs no
+  permission: take that one for paths that aren't on a disk.
+
+  This file is the door. The searches are in finding/, a repository's rules in
+  ignoring/, copies and changes in changing/, sizes and comparisons in comparing/,
+  names of files in paths/, and all that is asked of the system in places/.
 */
 
 import changing.removing
 import fs
-import ignoring.repository
+import glob
 import places.modes
 import time
 
@@ -35,11 +37,7 @@ export finding.plan.{Sort}
 export finding.types.{FileType}
 export finding.walk.{Problem, Step, Walk}
 export ignoring.checking.{GitIgnore, Reason}
-export ignoring.line.{Rule}
-export ignoring.rules.{Rules}
 export paths.paths.{clean, extension, folder, is_in, join, name, relative, stem, with_extension}
-export patterns.pattern.{Pattern, Patterns, escape}
-export patterns.reading.{Matching}
 export places.disk.{Info, Kind}
 export places.entry.{Entry}
 
@@ -61,10 +59,11 @@ fn find_in(folders: List[String]) -> Finder {
 // The paths that match, in order: glob("public/**/*.{jpg,png}"). A star doesn't
 // match a name that starts with a dot, as in a shell.
 fn glob(pattern: String) -> List[String]! {
-  finder.glob(pattern, Matching(hidden_by_name: true))
+  finder.glob(pattern, glob.Matching(hidden_by_name: true))
 }
 
-fn glob_with(pattern: String, how: Matching) -> List[String]! {
+// With the settings of the package glob.
+fn glob_with(pattern: String, how: glob.Matching) -> List[String]! {
   finder.glob(pattern, how)
 }
 
@@ -87,31 +86,6 @@ fn all_folders(path: String) -> List[Entry]! {
   find(path).folders().all()
 }
 
-// ================================================================ patterns
-
-// Whether a path matches: matches("src/**/*.bx", "src/a/b.bx"). For more than one
-// path, keep a `pattern`.
-fn matches(pattern_: String, path: String) -> Bool! {
-  pattern(pattern_)?.matches(path)
-}
-
-fn pattern(text: String) -> Pattern! {
-  pattern.pattern(text, Matching())
-}
-
-fn pattern_with(text: String, how: Matching) -> Pattern! {
-  pattern.pattern(text, how)
-}
-
-// Many at once: as quick as one, up to some hundreds.
-fn patterns(texts: List[String]) -> Patterns! {
-  pattern.patterns(texts, Matching())
-}
-
-fn patterns_with(texts: List[String], how: Matching) -> Patterns! {
-  pattern.patterns(texts, how)
-}
-
 // ================================================================ .gitignore
 
 // What git ignores in this folder, asked one path at a time. A search does it by
@@ -123,11 +97,6 @@ fn gitignore(path: String) -> GitIgnore! {
 // With what somebody ignores in all their repositories: `home` is their folder.
 fn gitignore_of(path: String, home: String) -> GitIgnore! {
   checking.of(path, home, LARGEST_IGNORE)
-}
-
-// The rules of a text written as .gitignore, without looking at any disk.
-fn rules(text: String) -> Rules {
-  rules.read(text.to_bytes(), false, repository.TABLE)
 }
 
 // ================================================================ copying and moving
@@ -144,20 +113,20 @@ fn move(from: String, to: String) -> Copied! {
 }
 
 fn copying(from: String, to: String) -> Copying {
-  Copying(from: find(from).hidden(), root: from, to: to, whole: true)
+  copying.copying(find(from).hidden(), from, to, false, true)
 }
 
 fn moving(from: String, to: String) -> Copying {
-  Copying(from: find(from).hidden(), root: from, to: to, moves: true, whole: true)
+  copying.copying(find(from).hidden(), from, to, true, true)
 }
 
 // Copies what a search finds, each to the same place under `to`.
 fn copying_found(search: Finder, to: String) -> Copying! {
-  Copying(from: search, root: one_root(search)?, to: to)
+  copying.copying(search, one_root(search)?, to, false, false)
 }
 
 fn moving_found(search: Finder, to: String) -> Copying! {
-  Copying(from: search, root: one_root(search)?, to: to, moves: true)
+  copying.copying(search, one_root(search)?, to, true, false)
 }
 
 private fn one_root(search: Finder) -> String! {

@@ -52,7 +52,6 @@ version = "0.0.0"
 dependencies = [
  "fs_extra",
  "glob",
- "globset",
  "ignore",
  "walkdir",
 ]

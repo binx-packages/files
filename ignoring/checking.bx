@@ -3,9 +3,8 @@
   (finding/) goes through a whole tree and does this by itself.
 */
 
-import ignoring.levels.{Level}
+import glob.{Level}
 import ignoring.repository.{Repository}
-import ignoring.rules
 import paths.paths
 import places.disk
 
@@ -18,9 +17,9 @@ type Reason {
 }
 
 type GitIgnore {
-  folder: Bytes // with a `/` at the end
-  repo: Repository
-  largest: Int
+  private folder: Bytes // with a `/` at the end
+  private repo: Repository
+  private largest: Int
 
   // Whether git ignores this path, seen from the folder: "logs/app.log". It
   // doesn't have to be there. One that is a folder on the disk counts as one,
@@ -42,7 +41,7 @@ type GitIgnore {
     }
     let whole = self.repo.lead + clean.to_bytes()
     let lead = self.repo.lead.len()
-    var levels_ = self.repo.above
+    var levels = self.repo.above
     var reason: Reason? = none
     for i in lead..whole.len() + 1 {
       if i < whole.len() and whole.byte(i) != 47 {
@@ -52,7 +51,7 @@ type GitIgnore {
       let on_disk = self.folder + whole.slice(lead, i)
       let folder = i < whole.len() or path.ends_with("/") or is_folder(on_disk)
       reason = none
-      match levels.verdict(levels_, here, rules.name_at(here), folder) {
+      match glob.verdict(levels, here, folder) {
         some(v) -> {
           reason = Reason(paths.shown(v.file), v.rule.line, v.rule.text, v.rule.keeps)
           if not v.rule.keeps {
@@ -64,15 +63,15 @@ type GitIgnore {
       if i < whole.len() {
         // A repository inside this one has nothing to do with the rules outside.
         if repository.is_there(on_disk + "/.git".to_bytes()) {
-          levels_ = []
+          levels = []
           let own = on_disk + "/.git/info/exclude".to_bytes()
           match repository.rules_in(own, self.repo.any_case, self.largest)? {
-            some(r) -> levels_.push(Level(own, i + 1, r))
+            some(r) -> levels.push(Level(own, i + 1, r))
             none -> {}
           }
         }
         match repository.rules_in(on_disk + "/.gitignore".to_bytes(), self.repo.any_case, self.largest)? {
-          some(r) -> levels_.push(Level(on_disk + "/.gitignore".to_bytes(), i + 1, r))
+          some(r) -> levels.push(Level(on_disk + "/.gitignore".to_bytes(), i + 1, r))
           none -> {}
         }
       }

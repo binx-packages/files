@@ -6,12 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/otiai10/copy"
-	ignore "github.com/sabhiram/go-gitignore"
 )
 
 func ms(what, who string, work func() int) {
@@ -24,30 +22,11 @@ func ms(what, who string, work func() int) {
 	fmt.Printf("%s|%s|%f|%d\n", what, who, float64(best.Nanoseconds())/1e6, count)
 }
 
-func each(what, who string, paths []string, ask func(string) bool) {
-	best, count := time.Hour, 0
-	for range 5 {
-		start := time.Now()
-		count = 0
-		for _, path := range paths {
-			if ask(path) {
-				count++
-			}
-		}
-		best = min(best, time.Since(start))
-	}
-	fmt.Printf("%s|%s|%f|%d\n", what, who, float64(best.Nanoseconds())/float64(len(paths)), count)
-}
-
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)
 	}
 	return v
-}
-
-func lines(path string) []string {
-	return strings.Split(strings.TrimSpace(string(must(os.ReadFile(path)))), "\n")
 }
 
 func walk(top string, each func(path string, d fs.DirEntry) error) int {
@@ -89,22 +68,6 @@ func main() {
 		})
 		return size
 	})
-
-	paths := lines(top + ".txt")
-	each("one pattern (ns a path)", "Go", paths, func(p string) bool {
-		return doublestar.MatchUnvalidated("**/order*/*_{tax,mail}[0-9].bx", p)
-	})
-	many := lines(top + "-patterns.txt")
-	each("100 patterns at once (ns a path)", "Go", paths, func(p string) bool {
-		for _, one := range many {
-			if doublestar.MatchUnvalidated(one, p) {
-				return true
-			}
-		}
-		return false
-	})
-	rules := must(ignore.CompileIgnoreFile(top + "/.gitignore"))
-	each("a .gitignore of 38 rules (ns a path)", "Go", paths, rules.MatchesPath)
 
 	n := 0
 	ms("copy a folder (ms)", "Go", func() int {

@@ -9,7 +9,7 @@
 
 import finding.plan.{Plan}
 import finding.walk.{Item, Job, Problem}
-import ignoring.levels.{Level}
+import glob.{Level}
 import places.entry.{Entry}
 import process
 

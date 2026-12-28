@@ -4,11 +4,7 @@
 */
 
 import finding.types.{FileType}
-import ignoring.levels.{Level}
-import ignoring.repository
-import ignoring.rules
-import patterns.pattern.{Patterns}
-import patterns.reading.{Matching}
+import glob.{Level, Matching, Patterns}
 import places.disk.{Info}
 import places.entry.{Entry}
 
@@ -219,14 +215,15 @@ fn plan(set: Settings) -> Plan! {
       by_name.push(plain)
     }
   }
+  let reading = glob.Reading(set.any_case)
   var last: List[Level] = []
   for path in set.ignore_files {
     let text = disk.read_all(path.to_bytes())
-    last.push(Level(path.to_bytes(), 0, rules.read(text, set.any_case, repository.TABLE)))
+    last.push(Level(path.to_bytes(), 0, glob.rules_with(text, reading)))
   }
   var first: List[Level] = []
   if set.ignore_lines != "" {
-    first.push(Level("".to_bytes(), 0, rules.read(set.ignore_lines.to_bytes(), set.any_case, repository.TABLE)))
+    first.push(Level("".to_bytes(), 0, glob.rules_with(set.ignore_lines.to_bytes(), reading)))
   }
   let asks = set.at_least >= 0 or set.at_most >= 0 or set.after > EVER or set.before < NEVER
   let weighs = set.weighs or set.sort == Size or set.sort == Changed
@@ -237,14 +234,14 @@ fn plan(set: Settings) -> Plan! {
   let sorts = custom or set.reversed or not (set.sort == Name or set.sort == Unsorted)
   Plan(
     set: set,
-    names: pattern.patterns(set.names, how),
-    not_names: pattern.patterns(set.not_names, how),
-    paths: pattern.patterns(set.paths, how),
-    not_paths: pattern.patterns(set.not_paths, how),
-    excluded: pattern.patterns(by_path, how),
-    excluded_names: pattern.patterns(by_name, how),
-    types: pattern.patterns(names_of(set.types), how),
-    not_types: pattern.patterns(names_of(set.not_types), how),
+    names: glob.patterns_with(set.names, how),
+    not_names: glob.patterns_with(set.not_names, how),
+    paths: glob.patterns_with(set.paths, how),
+    not_paths: glob.patterns_with(set.not_paths, how),
+    excluded: glob.patterns_with(by_path, how),
+    excluded_names: glob.patterns_with(by_name, how),
+    types: glob.patterns_with(names_of(set.types), how),
+    not_types: glob.patterns_with(names_of(set.not_types), how),
     first: first,
     last: last,
     ignores: set.git or set.ignore_names.len() + set.ignore_files.len() > 0 or set.ignore_lines != "",

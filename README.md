@@ -23,7 +23,6 @@ let mine = files.gitignore(".").ignores("app.log")   // what git would say
 - **`.gitignore` as git reads it**: checked against git's own answers for thousands of random trees.
 - **Careful**: it never goes in circles through links, a copy never leaves half a file, a move never replaces anything unless you say so.
 - **Any name, any depth**: names that aren't UTF-8, and paths longer than the system takes.
-- **Patterns without a disk**: `matches`, `pattern`, `patterns` and `rules` work on any text.
 
 ## Installing
 
@@ -32,6 +31,8 @@ binx add github.com/binx-packages/files
 binx allow files
 ```
 
+It needs a BinX with private fields. The package [glob](https://github.com/binx-packages/glob), with the patterns and the rules of `.gitignore`, comes along. For paths that aren't on a disk, take that one alone: it needs no permission.
+
 The package asks for two permissions: `files`, and `c`. BinX's own `fs` reads and writes files, and can't yet say what a name is (a file, a folder, a link), when it changed, or what its permissions are. 900 lines of C ask the system for that, in `c/disk.c`.
 
 ## Contents
@@ -39,7 +40,6 @@ The package asks for two permissions: `files`, and `c`. BinX's own `fs` reads an
 - [Finding](#finding)
 - [What was found](#what-was-found)
 - [Globs](#globs)
-- [Patterns](#patterns)
 - [.gitignore](#gitignore)
 - [Copying](#copying)
 - [Moving](#moving)
@@ -184,48 +184,29 @@ files.glob("public/**/*.\{jpg,png}")        // paths, in order
 files.glob("app/*/")                       // only folders
 ```
 
-A star doesn't match a name that starts with a dot, as in a shell. Ask for those with `".*"`, or say it with `files.glob_with(pattern, files.Matching())`. A pattern that finds nothing gives an empty list, and folders that can't be read are left out. Links are gone through, except by a pattern with `**`.
-
-## Patterns
-
-These work on text, without looking at any disk.
+These are the signs of a pattern, here and in `name`, `path` and `exclude`:
 
 | | |
 |---|---|
-| `*` | Any letters of a name, or none. Not `/` |
-| `?` | One letter: `é` is one |
+| `*`, `?` | Any letters of a name, and one letter. Not `/` |
 | `**/` | Any folders, or none: `**/*.bx` is every one, however deep |
 | `/**` at the end | All that is in it, and not the folder itself |
-| `[abc]`, `[a-z]`, `[!a-z]` | One of these letters, or none of them |
-| `{jpg,png}` | One or the other, with patterns in them if you like |
-| `\*` | The star itself |
+| `[a-z]`, `[!a-z]` | One of these letters, or none of them |
+| `{jpg,png}` | One or the other |
 
-In a text of BinX, a `{` is written `\{`, and a `\` is `\\`.
+In a text of BinX, a `{` is written `\{`. The rest is in the README of [glob](https://github.com/binx-packages/glob#what-a-pattern-means).
+
+A star doesn't match a name that starts with a dot, as in a shell. Ask for those with `".*"`. `files.glob_with` takes the [settings of glob](https://github.com/binx-packages/glob#settings), which also have that one; add the package to your program for it:
 
 ```binx
-files.matches("src/**/*.bx", "src/a/b.bx")             // true
+import glob
 
-let page = files.pattern("pages/*.\{html,md}")          // kept, for many paths
-page.matches("pages/laval.md")
-
-let routes = files.patterns(["*.bx", "docs/**", "*.md"])
-routes.matches("docs/a.md")                            // one of them
-routes.which("docs/a.md")                              // [1]: their places in the list
+files.glob_with("app/*", glob.Matching(any_case: true))
 ```
 
-Many patterns are read at once: a hundred take about three times as long as one. `could_be_in(folder)` says whether something in that folder could match. `is_plain()` says whether a pattern has no star or other sign in it. `files.escape("a*b")` makes a pattern that finds only that text. A text that isn't a pattern, as `[a`, fails with `Invalid`, and says why.
+A name that somebody typed goes through `glob.escape(name)`, or a star in it would find every file.
 
-`pattern_with`, `patterns_with` and `glob_with` take the settings:
-
-| `files.Matching(...)` | Default | |
-|---|---|---|
-| `any_case` | `false` | `readme*` is also `README.md`, and `é` is also `É` |
-| `star_crosses_folders` | `false` | `*` and `?` match a `/` too |
-| `hidden_by_name` | `false` | A star doesn't start a name with a dot |
-| `braces` | `true` | `{a,b}` means one or the other |
-| `escapes` | `true` | `\*` means the star itself |
-| `longest` | `10_000` | A pattern can have so many bytes |
-| `table` | `65_536` | The most memory for one table, in numbers of 8 bytes. With less, matching is slower and just as right |
+A pattern that finds nothing gives an empty list, and folders that can't be read are left out. Links are gone through, except by a pattern with `**`.
 
 ## .gitignore
 
@@ -259,14 +240,7 @@ if git.ignores("logs/app.log") {
 
 A path that ends with `/` is a folder, and so is one that is a folder on the disk. `files.gitignore_of(folder, home)` is the one with somebody's own rules. For a whole tree, a search is much quicker.
 
-Without a disk, from a text:
-
-```binx
-let rules = files.rules("*.log\n!keep.log\n/build/")
-rules.ignores("a/b.log")          // true
-rules.ignores("build/x")          // true: it's in a folder that is ignored
-rules.why("keep.log")             // the rule, with `line` and `text`, or none
-```
+For the text of a `.gitignore` without a disk, `glob.rules(text)` in the package glob has the same `ignores` and `why`.
 
 ## Copying
 
@@ -431,8 +405,7 @@ Rust has a package for each part, Go several, and Laravel and Symfony share the 
 | By size, date, text inside | yes | size in ignore | no | Finder |
 | By type of file | 233 types | ignore | no | no |
 | Sort by name, size, date; as people count | yes | your own function | name | Finder |
-| `**`, `{a,b}`, `[a-z]` | yes | globset | doublestar | Finder, for the name |
-| Many patterns at once, and which | yes | globset | no | no |
+| Globs: `**`, `{a,b}`, `[a-z]` | yes | glob, without `{a,b}` | doublestar | Finder, for the name |
 | `.gitignore` in every folder, and above | yes | ignore | one file: go-gitignore | Finder |
 | `.git/info/exclude`, somebody's own rules | yes | ignore | no | no |
 | Which line ignores a path | yes | ignore | go-gitignore | no |
@@ -466,45 +439,41 @@ If you come from there:
 | `WalkDir::new(p).min_depth(1).sort_by_file_name()` | `files.find(p).hidden()` |
 | `it.skip_current_dir()`, `fs.SkipDir`, `fs.SkipAll` | `walk.skip_folder()`, `files.SkipFolder`, `files.Stop` |
 | `WalkBuilder::new(p).threads(8).build_parallel()` | `files.find(p).gitignore().cores(8)` |
-| `GlobSetBuilder`, `set.matches(path)` | `files.patterns(list)`, `.which(path)` |
-| `doublestar.Match(p, path)`, `doublestar.FilepathGlob(p)` | `files.matches(p, path)`, `files.glob(p)` |
-| `ignore.CompileIgnoreFile`, `MatchesPathHow` | `files.gitignore(folder)` or `files.rules(text)`, `.why(path)` |
+| `doublestar.FilepathGlob(p)`, `glob::glob(p)` | `files.glob(p)` |
+| `ignore.CompileIgnoreFile`, `MatchesPathHow` | `files.gitignore(folder)`, `.why(path)` |
 | `copy.Copy(a, b, copy.Options{Skip: ...})` | `files.copying_found(files.find(a).hidden().skip(...), b).run()` |
 | `dir::copy_with_progress(a, b, &options, f)` | `files.copying(a, b).progress(f).run()` |
 
-One difference in patterns: `a/**` is what is in `a`, and not `a`. In doublestar it's `a` too, and globset agrees with this package.
+Matching without a disk (globset, `doublestar.Match`, go-gitignore) is compared in the package glob.
 
 ## Speed
 
-On an Apple M1 with macOS, and files that the system still had in memory. "Tuned" is `binx build --unchecked`. Three runs of each, taking turns, the best one kept: `bench/run.sh`. Other programs were running (a load of 6 to 8, on 8 cores), so expect a tenth more or less. The tree has 65,918 files and folders, and the one that is copied and removed has 300 folders and about 3,000 files.
+On an Apple M1 with macOS, and files that the system still had in memory. "Tuned" is `binx build --unchecked`. Six runs of each, taking turns, the best one kept: `bench/run.sh`, twice. Other programs were running, on 8 cores (a load of 12 to 17 the first time, 24 to 51 the second), so expect a tenth more or less. The tree has 65,918 files and folders, and the one that is copied and removed has 300 folders and about 3,000 files.
 
 | | files | files (tuned) | Go | Rust |
 |---|---|---|---|---|
-| walk (ms) | 183 | 183 | - | 166 |
-| walk, in order of name (ms) | 184 | 183 | 208 | 175 |
-| walk with .gitignore (ms) | 180 | 181 | - | 217 |
-| walk with .gitignore, 8 cores (ms) | 79 | 76 | - | 71 |
-| glob `**/*.bx` (ms) | 198 | 199 | 372 | 177 |
-| size of a folder (ms) | 248 | 243 | 380 | 272 |
-| size of a folder, 8 cores (ms) | 89 | 85 | - | - |
-| one pattern (ns a path) | 118 | 115 | 419 | 114 |
-| 100 patterns at once (ns a path) | 376 | 392 | 22,643 | 992 |
-| a .gitignore of 38 rules (ns a path) | 500 | 538 | 67,143 | 1,242 |
-| copy a folder (ms) | 527 | 502 | 492 | 526 |
-| remove a folder (ms) | 193 | 197 | 208 | 176 |
+| walk (ms) | 185 | 186 | - | 164 |
+| walk, in order of name (ms) | 184 | 191 | 206 | 178 |
+| walk with .gitignore (ms) | 184 | 187 | - | 222 |
+| walk with .gitignore, 8 cores (ms) | 79 | 79 | - | 71 |
+| glob `**/*.bx` (ms) | 197 | 220 | 382 | 189 |
+| size of a folder (ms) | 246 | 244 | 383 | 300 |
+| size of a folder, 8 cores (ms) | 88 | 88 | - | - |
+| copy a folder (ms) | 511 | 508 | 522 | 531 |
+| remove a folder (ms) | 205 | 199 | 206 | 178 |
 
-The others: `WalkDir`, doublestar 4.10.9, go-gitignore and otiai10/copy 1.14.1 with Go 1.25.4; walkdir 2.5.1, ignore 0.4.35, globset 0.4.22, glob 0.3.4 and fs_extra 1.3.0 with Rust 1.100.1. A `-` is what that language has no usual package for, or what wasn't measured. All of them found the same files.
+The others: `WalkDir`, doublestar 4.10.9 and otiai10/copy 1.14.1 with Go 1.25.4; walkdir 2.5.1, ignore 0.4.35, glob 0.3.4 and fs_extra 1.3.0 with Rust 1.100.1. A `-` is what that language has no usual package for, or what wasn't measured. All of them found the same files.
 
-- **Where Rust is quicker**: a plain walk by about a tenth, and its `glob` too. Nearly all the time there is the system reading folders.
-- **`.gitignore`, sizes and many patterns** are quicker here. On macOS the sizes of a whole folder come with its names, in one question to the system. On Linux it asks for each file, as the others do.
-- **Copying** is as quick as Go and Rust: it's the disk that works. fs_extra doesn't keep the dates, and the two others do.
+- **Where Rust is quicker**: a plain walk, 8 cores and removing by about a tenth, and `glob` by less. Nearly all the time there is the system at work.
+- **`.gitignore` and sizes** are quicker here. On macOS the sizes of a whole folder come with its names, in one question to the system. On Linux it asks for each file, as the others do.
+- **Copying** is as quick as in Go and Rust: it's the disk that works. fs_extra doesn't keep the dates, and the two others do.
 - Several cores help until three or four: 176 ms with one, 105 with two, 78 with four, 82 with eight. More of them wait for the same disk.
 - Tuned gains next to nothing: the time isn't in checks.
 
 ## How it works
 
 - A folder is read in one call, with the kind of each name, so a file costs nothing more until you ask for its size. The walk keeps the folders above it, and no open file.
-- A pattern becomes a table, with a row for each place in the pattern: a path is read once, a byte at a time, and never goes back. That's why no pattern is slow, whoever wrote it. When a table would be too large, the same steps are done without one.
+- Patterns and rules come from the package glob. All the patterns of a search are asked in one go, and a folder where none can match isn't opened.
 - On several cores, one process hands out folders and puts the answers in order. The others read them.
 - A copy goes to a new name when there is a file, and takes its name at the end.
 
@@ -519,17 +488,15 @@ The others: `WalkDir`, doublestar 4.10.9, go-gitignore and otiai10/copy 1.14.1 w
 - **Copies leave out** pipes, sockets and devices, and what some systems keep beside a file (extended attributes, access lists, the holes of a file), except where the disk shares the blocks. Two names of one file (hard links) become two files.
 - **Moves to another disk aren't one step.** When one stops halfway, each file is whole in one of the two places, or in both.
 - `cores` helps with many folders on a quick disk. With `take`, `follow_links`, `each` or `walk`, one process does it.
-- **Capitals**: `any_case` knows the letters of Unicode that are one for one. `ß` isn't `SS`. In `.gitignore`, only a to z, as git does.
+- **Capitals**: `any_case` knows the letters of Unicode that are one for one: see the limits of [glob](https://github.com/binx-packages/glob#limits).
 - **The C code isn't recorded** by BinX's [record of what packages reach](https://github.com/binx-lang/compiler/blob/main/docs/packages.md), which sees `fs` and not C.
 
 ## Tests
 
 `./test.sh` runs the tests and requires every line of the package to run. Some of what they do:
 
-- **git**: 1,000 random trees with random `.gitignore` files, and what `git check-ignore` says about 13,714 paths in them, with and without tables, and some of the trees on a real disk. `tools/git` makes more: 6,000 trees gave the same answers too.
-- **doublestar and globset**: 15,263 patterns and paths where both say the same. `tools/globs` made 620,000 for a longer run. Where these two differ, `tests/patterns_test.bx` says which answer is this package's.
+- **git**: 250 random trees with random `.gitignore` files, made on a real disk (on a Mac, those without two names that differ only in capitals), and what `git check-ignore` says about their paths. A search and the questions one by one both answer the same. The tests of glob have 1,000, and patterns beside doublestar and globset.
 - **Trees that go wrong**: links in circles, closed folders, files that vanish while they're looked at, names that aren't text, 250 folders one in the other, a full move from one disk to another.
-- **Patterns written to be slow**, and random ones.
 
 ## License
 
