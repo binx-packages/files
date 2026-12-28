@@ -1,0 +1,165 @@
+/*
+  Files that are written whole or not at all, and what is known of one file.
+*/
+
+import files
+import fs
+import helping
+import time
+
+fn test_write() -> ! {
+  let d = helping.tree(["a=old"])
+  files.write("{d}/a", "new")
+  files.write("{d}/b", "")
+  files.write_bytes("{d}/c", "bytes".to_bytes())
+  assert_eq([fs.read("{d}/a"), fs.read("{d}/b"), fs.read("{d}/c")], ["new", "", "bytes"])
+  assert_eq(fs.list(d), ["a", "b", "c"])
+  let large = "0123456789".repeat(1_000_000)
+  files.write("{d}/a", large)
+  assert(fs.read("{d}/a") == large)
+  files.write("files-test-here.tmp", "x")
+  fs.remove("files-test-here.tmp")
+}
+
+fn test_write_keeps_permissions_and_links() -> ! {
+  let d = helping.tree(["real/a=old", "link->real/a"])
+  files.set_permissions("{d}/real/a", "640")
+  files.write("{d}/link", "new")
+  assert(files.is_link("{d}/link"))
+  assert_eq(fs.read("{d}/real/a"), "new")
+  assert_eq(files.info("{d}/real/a").permissions(), "rw-r-----")
+
+  files.write_with("{d}/key", "k".to_bytes(), files.Writing(permissions: "600"))
+  assert_eq(files.info("{d}/key").permission_digits(), "600")
+  files.write_with("{d}/key", "l".to_bytes(), files.Writing(permissions: "rw-r--r--", sync: false))
+  assert_eq(files.info("{d}/key").permission_digits(), "644")
+}
+
+fn test_only_new() -> ! {
+  let d = helping.tree(["a=old"])
+  let how = files.Writing(only_new: true)
+  files.write_with("{d}/b", "b".to_bytes(), how)
+  var said = ""
+  files.write_with("{d}/a", "new".to_bytes(), how) catch e {
+    said = e.message
+  }
+  assert(said.contains("exists already"), said)
+  assert_eq(fs.read("{d}/a"), "old")
+  assert_eq(fs.list(d), ["a", "b"])
+}
+
+fn test_when_writing_fails() -> ! {
+  let d = helping.tree(["a=old", "folder/"])
+  var said = ""
+  files.write_parts("{d}/a", files.Writing(), fn(f) -> ! {
+    f.write_text("half")
+    return Invalid("no more")
+  }) catch e {
+    said = e.message
+  }
+  assert_eq(said, "no more")
+  assert_eq(fs.read("{d}/a"), "old")
+  assert_eq(fs.list(d), ["a", "folder"])
+  files.write_parts("{d}/a", files.Writing(), fn(f) -> ! {
+    f.write_text("one ")
+    f.write_text("two")
+  })
+  assert_eq(fs.read("{d}/a"), "one two")
+  for path in ["{d}/no/such/x", "{d}/folder"] {
+    said = ""
+    files.write(path, "x") catch e {
+      said = e.message
+    }
+    assert(said != "", path)
+  }
+  said = ""
+  files.write_with("{d}/a", "x".to_bytes(), files.Writing(permissions: "9")) catch e {
+    said = e.message
+  }
+  assert(said.contains("isn't a permission"), said)
+  assert_eq(fs.list(d), ["a", "folder"])
+}
+
+fn test_info() -> ! {
+  let d = helping.tree(["a=12345", "l->a", "b/"])
+  let i = files.info("{d}/a")
+  assert_eq(i.size, 5)
+  assert(i.disk_size >= 0)
+  assert_eq(i.links, 1)
+  assert(i.same_file(files.info("{d}/l")))
+  assert(not i.same_file(files.link_info("{d}/l")))
+  assert_eq(files.link_info("{d}/l").size, 1)
+  assert(time.now().unix() - i.read().unix() < 1_000)
+  assert(files.is_file("{d}/l") and files.is_link("{d}/l") and files.is_folder("{d}/b"))
+  assert(not files.is_file("{d}/b") and not files.is_link("{d}/a") and not files.is_folder("{d}/no"))
+  assert_eq(files.real_path("{d}/b/../l"), "{d}/a")
+  assert(helping.is_about(files.real_path("{d}/no"), "no such file"))
+  assert_eq(files.read_link("{d}/l"), "a")
+  assert(helping.why(files.read_link("{d}/a")) != "")
+  files.hard_link("{d}/a", "{d}/second")
+  assert_eq(files.info("{d}/a").links, 2)
+}
+
+fn test_dates() -> ! {
+  let d = helping.tree(["a"])
+  let old = time.utc_moment(-1_500_000_000)
+  files.set_changed("{d}/a", old)
+  assert_eq(files.info("{d}/a").changed_ns, -1_500_000_000)
+  files.touch("{d}/a")
+  assert(time.now().unix() - files.info("{d}/a").changed().unix() < 1_000)
+  files.touch("{d}/new")
+  assert_eq(files.size("{d}/new"), 0)
+  var said = ""
+  files.touch("{d}/no/new") catch e {
+    said = e.message
+  }
+  assert(said.contains("no such file"), said)
+}
+
+fn test_permissions() -> ! {
+  let d = helping.tree(["a"])
+  for c in [["644", "rw-r--r--"], ["0755", "rwxr-xr-x"], ["rwx------", "rwx------"], ["000", "---------"]] {
+    files.set_permissions("{d}/a", c[0])
+    assert_eq(files.info("{d}/a").permissions(), c[1])
+  }
+  files.set_permissions("{d}/a", "4755")
+  assert_eq(files.info("{d}/a").permission_digits(), "4755")
+  for text in ["", "64", "888", "rw-r--r-x-", "rwxrwxrwz", "wr-r--r--", "64a"] {
+    var said = ""
+    files.set_permissions("{d}/a", text) catch e {
+      said = e.message
+    }
+    assert(said.contains("isn't a permission"), text)
+  }
+  let i = files.info("{d}/a")
+  files.set_owner("{d}/a", i.owner, i.group)
+}
+
+fn test_remove() -> ! {
+  let d = helping.tree(["a/b/c=1", "a/l->../keep", "keep/x=1", "f", "l->keep"])
+  files.remove("{d}/a")
+  files.remove("{d}/f")
+  files.remove("{d}/l")
+  assert_eq(fs.list(d), ["keep"])
+  assert_eq(fs.list("{d}/keep"), ["x"])
+  var said = ""
+  files.remove("{d}/f") catch e {
+    said = e.message
+  }
+  assert(said.contains("no such file"), said)
+  said = ""
+  files.clean_folder("{d}/keep/x") catch e {
+    said = e.message
+  }
+  assert(said.contains("isn't a folder"), said)
+
+  // More than one call of c/disk.c takes away, in folders too.
+  for i in 0..5_000 {
+    if i % 50 == 0 {
+      fs.make_dir("{d}/many/{i / 50}")
+    }
+    fs.write("{d}/many/{i / 50}/{i}", "")
+  }
+  files.clean_folder("{d}/many")
+  assert_eq(fs.list("{d}/many"), [])
+}

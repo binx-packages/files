@@ -1,0 +1,352 @@
+/*
+  disk: everything that is asked of the system. BinX's own `fs` reads and writes
+  text; here is what it can't say yet: what a name is (a file, a folder, a link),
+  its dates and permissions, and names that aren't UTF-8. The C is in c/disk.c.
+
+  In this file:
+    Kind        a file, a folder, a link, or something else
+    Info        size, dates, permissions, owner
+    Listed      what a folder holds, read in one go
+    and a function for each thing that can be done to a path
+
+  A path here is Bytes, because a name on a disk doesn't have to be text.
+*/
+
+import paths.paths
+import places.modes
+import time
+
+extern fn files_list(path: Bytes, prefix: Bytes, flags: Int) -> String
+extern fn files_info(path: Bytes, follow: Bool) -> String
+extern fn files_read(path: Bytes, from: Int, count: Int) -> Bytes?
+extern fn files_why(path: Bytes) -> String
+extern fn files_write(path: Bytes, data: Bytes, at: Int, mode: Int) -> String
+extern fn files_copy(from: Bytes, to: Bytes, at: Int, count: Int, how: Int) -> String
+extern fn files_make_folder(path: Bytes, mode: Int) -> String
+extern fn files_remove(path: Bytes, folder: Bool) -> String
+extern fn files_clear(path: Bytes, most: Int) -> String
+extern fn files_rename(from: Bytes, to: Bytes, keep: Bool) -> String
+extern fn files_link(target: Bytes, path: Bytes, hard: Bool) -> String
+extern fn files_read_link(path: Bytes) -> Bytes
+extern fn files_real(path: Bytes) -> Bytes
+extern fn files_set(path: Bytes, what: Int, mode: Int, changed: Int, read_at: Int, owner: Int, group: Int, follow: Bool) -> String
+
+enum Kind {
+  File = "file"
+  Folder = "folder"
+  Link = "link"
+  Other = "other" // a pipe, a socket, a device
+}
+
+// How many bytes are read or copied before other processes have their turn.
+let PART = 4_194_304
+
+// The same, for names that are removed.
+let AT_A_TIME = 2_000
+
+// ================================================================ failures
+
+// What went wrong, as a failure of its own kind.
+fn failure(what: String, path: Bytes, answer: String) -> Error {
+  let message = "could not {what} \"{paths.shown(path)}\": {answer.slice(1, answer.len())}"
+  as_error(match answer.byte(0) {
+    110 -> NotFound(message)            // n
+    112 -> Forbidden(message)           // p
+    101 -> Conflict(message)            // e
+    105, 108 -> Invalid(message)        // i, l
+    117 -> Unavailable(message)         // u
+    _ -> error(message)
+  })
+}
+
+// Not text, so it has to be kept beside the text that people see.
+fn odd(path: Bytes) -> Bytes? {
+  match path.to_string() {
+    some(_) -> none
+    none -> path
+  }
+}
+
+// A failure as a value, to keep: `Error` can't be built by itself.
+fn as_error(failure: Int!) -> Error {
+  match failure {
+    ok(_) -> panic("files: a failure without a reason")
+    err(e) -> e
+  }
+}
+
+private fn checked(what: String, path: Bytes, answer: String) -> ! {
+  if answer.byte(0) != 43 {
+    return failure(what, path, answer)
+  }
+}
+
+// ================================================================ Info
+
+type Info {
+  kind: Kind
+  size: Int      // bytes; for a link, those of its text
+  disk_size: Int // what it takes on the disk: less for a file with holes
+  changed_ns: Int // when its contents changed: nanoseconds since 1970
+  read_ns: Int
+  mode: Int       // the permissions as a number: see `permissions()`
+  owner: Int      // numbers of a user and of a group
+  group: Int
+  links: Int      // how many names this file has
+  disk: Int       // the same two numbers: the same file
+  number: Int
+
+  // When its contents changed.
+  fn changed(self) -> time.Time {
+    time.utc_moment(self.changed_ns)
+  }
+
+  // When it was last read, as far as the system writes it down.
+  fn read(self) -> time.Time {
+    time.utc_moment(self.read_ns)
+  }
+
+  // The permissions as `ls` writes them: "rw-r--r--".
+  fn permissions(self) -> String {
+    modes.letters(self.mode)
+  }
+
+  // The same as `chmod` takes them: "644".
+  fn permission_digits(self) -> String {
+    modes.digits(self.mode)
+  }
+
+  fn same_file(self, other: Info) -> Bool {
+    self.disk == other.disk and self.number == other.number
+  }
+}
+
+// A number of `digits` bytes under 128, the lowest 7 bits first.
+fn number(text: String, at: Int, digits: Int) -> Int {
+  var out = 0
+  for i in 0..digits {
+    out = out | text.byte(at + i) << (7 * i)
+  }
+  out
+}
+
+fn kind_of(letter: Int) -> Kind {
+  match letter {
+    102 -> File
+    100 -> Folder
+    108 -> Link
+    _ -> Other
+  }
+}
+
+// What is said of something that has gone: nothing, on no disk.
+fn nowhere() -> Info {
+  Info(Other, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1)
+}
+
+// How many bytes an Info has in an answer.
+let INFO_SIZE = 100
+
+fn info_at(text: String, at: Int, kind: Kind) -> Info {
+  Info(
+    kind,
+    number(text, at, 10),
+    number(text, at + 10, 10),
+    number(text, at + 20, 10),
+    number(text, at + 30, 10),
+    number(text, at + 40, 10),
+    number(text, at + 50, 10),
+    number(text, at + 60, 10),
+    number(text, at + 70, 10),
+    number(text, at + 80, 10),
+    number(text, at + 90, 10)
+  )
+}
+
+// What is at `path`. `follow`: what a link leads to, and not the link.
+fn info(path: Bytes, follow: Bool) -> Info! {
+  let answer = files_info(path, follow)
+  checked("look at", path, answer)
+  info_at(answer, 2, kind_of(answer.byte(1)))
+}
+
+// ================================================================ a folder
+
+let SORTED = 1  // by name, byte by byte
+let FOLLOW = 2  // says what links lead to
+let INFO = 4    // with an Info for each
+let NO_LINK = 8 // fails when the folder itself is a link
+
+/*
+  What is in a folder, as text: from `START`, one after the other,
+
+    the kind, the kind of what a link leads to, 1 (not UTF-8) + 2 (with an Info)
+    4 bytes: the size of the path; 3 bytes: the size of the path in letters
+    the path, with `prefix` before the name
+    its bytes as two letters each, when it isn't UTF-8
+    the Info
+*/
+type Listed {
+  text: String
+  disk: Int
+  number: Int
+}
+
+let START = 21
+let HEAD = 10
+
+fn list(path: Bytes, prefix: Bytes, flags: Int) -> Listed! {
+  let answer = files_list(path, prefix, flags)
+  checked("open the folder", path, answer)
+  Listed(answer, number(answer, 1, 10), number(answer, 11, 10))
+}
+
+// The bytes that were written as two letters each.
+fn unpacked(text: String, from: Int, to: Int) -> Bytes {
+  var out: List[Byte] = []
+  for i in 0..(to - from) / 2 {
+    out.push((text.byte(from + i * 2) - 97) << 4 | (text.byte(from + i * 2 + 1) - 97))
+  }
+  out.to_bytes()
+}
+
+// ================================================================ reading and writing
+
+// Up to `count` bytes from `from`: fewer only at the end of the file.
+fn read(path: Bytes, from: Int, count: Int) -> Bytes! {
+  match files_read(path, from, count) {
+    some(data) -> data
+    none -> return failure("read", path, files_why(path))
+  }
+}
+
+// The whole file, as large as it is now: one that somebody goes on writing to
+// comes to an end.
+fn read_all(path: Bytes) -> Bytes! {
+  let first = read(path, 0, PART)
+  if first.len() < PART {
+    return first
+  }
+  var out = first.to_list()
+  let size = info(path, true).size
+  while out.len() < size {
+    let part = read(path, out.len(), PART)
+    out.append(part)
+    if part.len() < PART {
+      break
+    }
+  }
+  out.to_bytes()
+}
+
+// A new file. Fails with Conflict when there is one, even a link.
+fn write_new(path: Bytes, data: Bytes, mode: Int) -> ! {
+  var at = 0
+  while at == 0 or at < data.len() {
+    let to = at + PART < data.len() ? at + PART : data.len()
+    checked("write", path, files_write(path, data.slice(at, to), at, mode))
+    at = to
+    if at == 0 {
+      break
+    }
+  }
+}
+
+// What a copy takes over: the numbers of c/disk.c, added up.
+let SHARE = 1 // both keep the same blocks on the disk until one changes, where the disk can
+let KEEP_MODE = 2
+let KEEP_TIMES = 4
+let KEEP_OWNER = 8
+let SYNC = 16 // waits until it's really on the disk
+
+// Copies a file to a new one, a part at a time, and gives its size. `told` is
+// called after each part of a large one, with what is copied so far; when it
+// says false, the new file goes away again, and the answer is -1.
+fn copy_new(from: Bytes, to: Bytes, how: Int, told: fn(Int) -> Bool) -> Int! {
+  var at = 0
+  while true {
+    let answer = files_copy(from, to, at, PART, how)
+    checked("copy to", to, answer)
+    at = number(answer, 1, 10)
+    if answer.byte(11) == 1 {
+      break
+    }
+    if not told(at) {
+      remove(to, false)
+      return -1
+    }
+  }
+  at
+}
+
+// ================================================================ changes
+
+fn make_folder(path: Bytes, mode: Int) -> ! {
+  checked("make the folder", path, files_make_folder(path, mode))
+}
+
+// Removes a file, a link (and not what it leads to), or an empty folder.
+fn remove(path: Bytes, folder: Bool) -> ! {
+  checked("remove", path, files_remove(path, folder))
+}
+
+// Everything in a folder, but not the folder. It never goes through a link.
+fn clear(path: Bytes) -> ! {
+  while true {
+    let answer = files_clear(path, AT_A_TIME)
+    checked("remove what is in", path, answer)
+    if answer.byte(1) == 1 {
+      return
+    }
+  }
+}
+
+// Another name on the same disk: false when `to` is on another one. `keep`: fails
+// with Conflict when there is something at `to`, else a file there is replaced.
+fn rename(from: Bytes, to: Bytes, keep: Bool) -> Bool! {
+  let answer = files_rename(from, to, keep)
+  if answer.byte(0) == 120 {
+    return false
+  }
+  checked("move to", to, answer)
+  true
+}
+
+// A name at `path` that leads to `target`, or with `hard` a second name for it.
+fn link(target: Bytes, path: Bytes, hard: Bool) -> ! {
+  checked("make the link", path, files_link(target, path, hard))
+}
+
+fn read_link(path: Bytes) -> Bytes! {
+  rest("read the link", path, files_read_link(path))
+}
+
+// The path from `/`, without links and `..`.
+fn real(path: Bytes) -> Bytes! {
+  rest("find", path, files_real(path))
+}
+
+private fn rest(what: String, path: Bytes, answer: Bytes) -> Bytes! {
+  if answer.byte(0) != 43 {
+    return failure(what, path, answer.to_string() ?? "o")
+  }
+  answer.slice(1, answer.len())
+}
+
+fn set_mode(path: Bytes, mode: Int) -> ! {
+  checked("change the permissions of", path, files_set(path, 1, mode, 0, 0, 0, 0, true))
+}
+
+// A moment as disks have it: nanoseconds since 1970.
+fn ns(t: time.Time) -> Int {
+  t.unix() * 1_000_000_000 + t.nanosecond()
+}
+
+// In nanoseconds since 1970. `follow`: of what a link leads to.
+fn set_times(path: Bytes, changed: Int, read_at: Int, follow: Bool) -> ! {
+  checked("change the dates of", path, files_set(path, 2, 0, changed, read_at, 0, 0, follow))
+}
+
+fn set_owner(path: Bytes, owner: Int, group: Int, follow: Bool) -> ! {
+  checked("change the owner of", path, files_set(path, 4, 0, 0, 0, owner, group, follow))
+}

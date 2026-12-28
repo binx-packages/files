@@ -1,0 +1,342 @@
+/*
+  Trees that go wrong: links in circles, folders that can't be opened, files that
+  vanish, names that aren't text, and paths longer than the system takes.
+*/
+
+import command
+import comparing.same
+import files
+import finding.plan
+import finding.walk
+import fs
+import helping
+import paths.paths
+import places.disk
+import process
+
+// Runs a script of the shell with `$1` as its argument.
+fn sh(script: String, argument: String) -> command.Output! {
+  command.new("sh").arg("-c").arg(script).arg("sh").arg(argument).run()
+}
+
+fn test_links_are_not_followed_by_themselves() -> ! {
+  let d = helping.tree(["in/a=1", "in/b/c=2", "x->in", "file->in/a", "broken->no", "loop->loop"])
+  let all = files.find(d).all()
+  assert_eq(helping.inside(all), ["broken", "file", "in", "in/a", "in/b", "in/b/c", "loop", "x"])
+  assert_eq(helping.inside(files.find(d).links().all()), ["broken", "file", "loop", "x"])
+
+  assert(helping.is_about(files.find("{d}/broken").all(), "no such file"))
+
+  // The one that is asked for is followed.
+  assert_eq(helping.inside(files.find("{d}/x").all()), ["a", "b", "b/c"])
+}
+
+fn test_followed_links() -> ! {
+  let d = helping.tree(["in/a=1", "in/b/c=2", "x->in", "y->in", "file->in/a", "broken->no"])
+  let every = files.find(d).follow_every_link()
+  assert_eq(
+    helping.inside(every.all()),
+    ["broken", "file", "in", "in/a", "in/b", "in/b/c", "x", "x/a", "x/b", "x/b/c", "y", "y/a", "y/b", "y/b/c"]
+  )
+  assert_eq(every.files().count(), 7)
+  assert_eq(helping.inside(every.links().all()), ["broken", "file", "x", "y"])
+
+  // Each folder once, whichever way comes first.
+  assert_eq(files.find(d).follow_links().name("c").count(), 1)
+  assert_eq(files.find(d).follow_links().cores(3).name("c").count(), 1)
+}
+
+fn test_loops() -> ! {
+  let d = helping.tree(["a/b/c=1", "a/b/up->../..", "a/self->."])
+  let once = files.find(d).follow_links().found()
+  assert_eq(once.problems.len(), 2)
+  assert(once.problems[0].error.message.contains("leads back"))
+  assert_eq(helping.inside(once.entries), ["a", "a/b", "a/b/c"])
+  let every = files.find(d).follow_every_link().found()
+  assert_eq(every.paths(), once.paths())
+  let four = files.find(d).follow_every_link().cores(4).found()
+  assert_eq(four.paths(), once.paths())
+  assert_eq(four.problems.len(), 2)
+}
+
+// Twenty folders with two links each to the next: a million ways to the last.
+fn test_links_that_multiply() -> ! {
+  var what: List[String] = []
+  for i in 0..20 {
+    what.push("{i}/a->../{i + 1}")
+    what.push("{i}/b->../{i + 1}")
+  }
+  what.push("20/end")
+  let d = helping.tree(what)
+  let found = files.find("{d}/0").follow_links().all()
+  assert(found.len() < 100)
+  assert_eq(files.find("{d}/0").follow_links().name("end").count(), 1)
+  assert_eq(files.find(d).follow_every_link().take(500).count(), 500)
+}
+
+fn test_folders_that_cannot_be_opened() -> ! {
+  if is_administrator() {
+    print("an administrator may open everything: nothing to see here")
+    return
+  }
+  let d = helping.tree(["open/a", "shut/b", "z"])
+  files.set_permissions("{d}/shut", "000")
+  let found = files.find(d).found()
+  let one = helping.inside(found.entries)
+  let copied = helping.why(files.copy(d, "{d}2"))
+  let all = helping.why(files.find(d).all())
+  let cores = files.find(d).cores(3).found()
+  let weight = helping.why(files.weigh(d))
+  var removed = ""
+  files.remove("{d}/shut") catch e {
+    removed = e.message
+  }
+  let skipped = files.find(d).skip_problems().count()
+  files.set_permissions("{d}/shut", "755")
+  assert_eq(one, ["open", "open/a", "shut", "z"])
+  assert_eq(found.problems.len(), 1)
+  assert_eq(found.problems[0].path, "{d}/shut")
+  assert(found.problems[0].error.message.contains("permission denied"))
+  assert(all.contains("permission denied"), all)
+  assert(copied.contains("permission denied"), copied)
+  assert(weight.contains("permission denied"), weight)
+  assert(removed.contains("permission denied"), removed)
+  assert_eq(cores.problems.len(), 1)
+  assert_eq(skipped, 4)
+}
+
+// Another process removes and makes files while this one looks at them.
+fn test_files_that_vanish() -> ! {
+  let d = helping.tree(["a/"])
+  let stop: Channel[Bool] = channel()
+  let child = spawn come_and_go(d, stop)
+  for _i in 0..60 {
+    let found = files.find(d).hidden().at_least(1).contains("x").found()
+    assert_eq(found.problems.len(), 0)
+    assert_eq(files.weigh(d).problems.len(), 0)
+    assert_eq(files.find(d).cores(2).found().problems.len(), 0)
+  }
+  stop.send(true)
+  let _ = process.wait(child)
+}
+
+fn come_and_go(d: String, stop: Channel[Bool]) {
+  while true {
+    for i in 0..20 {
+      fs.make_dir("{d}/a/{i}") catch _ {}
+      fs.write("{d}/a/{i}/f", "x") catch _ {}
+    }
+    for i in 0..20 {
+      fs.remove_all("{d}/a/{i}") catch _ {}
+    }
+    match stop.receive_within(0) {
+      Message(_) -> return
+      _ -> {}
+    }
+  }
+}
+
+// 250 folders, one in the other: 5,000 bytes of path, where a call of the system
+// takes 1,024 (macOS) or 4,096 (Linux).
+fn test_very_deep() -> ! {
+  let d = helping.tree([])
+  let name = "a-folder-with-a-name"
+
+  // From the last one up: each new folder gets all the others in it.
+  fs.make_dir("{d}/{name}")
+  fs.write("{d}/{name}/file", "deep")
+  for _i in 1..250 {
+    fs.make_dir("{d}/new")
+    fs.rename("{d}/{name}", "{d}/new/{name}")
+    fs.rename("{d}/new", "{d}/{name}")
+  }
+  let deepest = "{d}{"/{name}".repeat(250)}/file"
+  let found = files.find(d).all()
+  assert_eq(found.len(), 251)
+  assert_eq(found[250].path, deepest)
+  assert_eq(found[250].read(), "deep")
+  assert_eq(files.size(d), 4)
+  assert_eq(files.find(d).cores(4).count(), 251)
+  assert_eq(files.copy(d, "{d}-new").folders, 251)
+  assert_eq(files.find("{d}-new").contains("deep").count(), 1)
+  assert(files.compare(d, "{d}-new").is_same())
+
+  // Git's rules need the path from `/`, which the system gives only so long.
+  assert(helping.is_about(files.find(files.folder(deepest)).gitignore().all(), "too long"))
+  files.write_bytes("{d}/short", "x".to_bytes())
+  files.remove("{d}-new")
+  assert(not fs.exists("{d}-new"))
+  files.clean_folder(d)
+  assert_eq(fs.list(d), [])
+}
+
+// Linux only: macOS's own disks refuse such names.
+fn test_names_that_are_not_text() -> ! {
+  let d = helping.tree(["ok.txt=1"])
+  let made = sh("cd \"$1\" && mkdir \"$(printf 'd\\377')\" && printf two > \"$(printf 'd\\377/\\303x.txt')\"", d)
+  if made.code != 0 {
+    print("this disk refuses names that aren't UTF-8")
+    return
+  }
+  let found = files.find(d).all()
+  assert_eq(helping.inside(found), ["d�", "d�/�x.txt", "ok.txt"])
+  assert_eq(found[1].read(), "two")
+  assert_eq(found[1].raw().slice(found[1].raw().len() - 8, found[1].raw().len()).hex(), "ff2fc3782e747874")
+  assert_eq(files.find(d).name("*.txt").count(), 2)
+  assert_eq(files.copy(d, "{d}-new").files, 2)
+  assert(files.compare(d, "{d}-new").is_same())
+  assert_eq(files.find("{d}-new").contains("two").count(), 1)
+  assert_eq(files.find(d).gitignore().ignore("?x.txt").count(), 2)
+  files.remove("{d}-new")
+  assert(not fs.exists("{d}-new"))
+  assert_eq(files.find(d).files().remove(), 2)
+}
+
+fn test_strange_names() -> ! {
+  let names = ["a\nb", "a b", "-rf", "*", "[x]", "é", "a\\b", "\"", "a\tb", "日本"]
+  let d = helping.tree([])
+  for name in names {
+    fs.write("{d}/{name}", name)
+  }
+  let found = files.find(d).all()
+  assert_eq(found.len(), names.len())
+  for e in found {
+    assert_eq(e.read(), e.name())
+  }
+  assert(helping.is_about(files.info("{d}/a\0b"), "can't be used"))
+  assert(helping.is_about(files.info("{d}/{"x".repeat(300)}"), "too long"))
+  assert(helping.is_about(files.info("{d}/{"x".repeat(9_000)}"), "too long"))
+  assert(helping.is_about(files.info(""), "no such file"))
+  assert(helping.is_about(files.info("{d}/é/x"), "isn't a folder"))
+}
+
+// What has gone, or can't be read, between two questions about it.
+fn test_gone_or_shut_meanwhile() -> ! {
+  let d = helping.tree(["a=x", "b=x", "c=x", "in/d=x", "list/e=x"])
+  let f = files.find(d).files()
+  let gone = fn(e: files.Entry) -> Bool {
+    fs.remove(e.path) catch _ {}
+    true
+  }
+  assert_eq(f.name("a").filter(gone).contains("x").count(), 0)
+  assert_eq(f.name("b").filter(gone).weigh().files, 0)
+  assert_eq(files.find("{d}/list").files().filter(gone).with_start().count(), 1)
+  assert_eq(files.find("{d}/list").with_start().filter(gone).found().problems.len(), 1)
+
+  let shut = fn(e: files.Entry) -> Bool {
+    files.set_permissions(files.folder(e.path), "000") catch _ {}
+    true
+  }
+  let weight = helping.why(files.find("{d}/in").filter(shut).weigh())
+  files.set_permissions("{d}/in", "444")
+  let sorted = files.find("{d}/in").sort("size").count()
+  files.set_permissions("{d}/in", "555")
+  let removed = helping.why(files.find("{d}/in").remove())
+  let left = files.find("{d}/in").skip_problems().remove()
+  files.set_permissions("{d}/in", "755")
+  files.set_permissions("{d}/in/d", "000")
+  let unread = helping.why(f.name("d").contains("x").all())
+  let copied = helping.why(files.copy("{d}/in/d", "{d}/new"))
+  files.set_permissions("{d}/in/d", "644")
+  if not is_administrator() {
+    assert(weight.contains("permission denied"), weight)
+    assert_eq(sorted, 1)
+    assert(removed.contains("permission denied"), removed)
+    assert_eq(left, 0)
+    assert(unread.contains("permission denied"), unread)
+    assert(copied.contains("permission denied"), copied)
+  }
+
+  // Files that were found, and then were no more.
+  let list = files.find(d).files().at_least(1).all()
+  helping.add(d, ["g=equal", "h=equal"])
+  let two = files.find(d).files().name("[gh]").at_least(1).all()
+  assert_eq(two.len(), 2)
+  files.clean_folder(d)
+  assert_eq(same.equal_files(two).len(), 0)
+  assert_eq(same.equal_files(list).len(), 0)
+}
+
+fn is_administrator() -> Bool! {
+  sh("id -u", "")?.output().trim() == "0"
+}
+
+fn test_pipes() -> ! {
+  let d = helping.tree(["from/a=1"])
+  assert_eq(sh("mkfifo \"$1/from/pipe\"", d)?.code, 0)
+  assert_eq(files.info("{d}/from/pipe").kind, files.Other)
+  assert_eq(files.find("{d}/from").files().count(), 1)
+  assert_eq(files.copy("{d}/from", "{d}/to").others, 1)
+  assert_eq(fs.list("{d}/to"), ["a"])
+  sh("mkfifo \"$1/to/pipe\"", d)
+  assert(files.compare("{d}/from", "{d}/to").is_same())
+
+  // Reading one would wait forever.
+  assert(helping.why(files.copy("{d}/from/pipe", "{d}/x")) == "")
+  assert(not fs.exists("{d}/x"))
+  assert(helping.is_about(disk.read("{d}/from/pipe".to_bytes(), 0, 10), "can't be used"))
+}
+
+fn test_files_that_are_not_text() -> ! {
+  let d = helping.tree([])
+  fs.write_bytes("{d}/a", helping.bytes([0xFF, 0x00]))
+  let e = files.find(d).all()[0]
+  assert(helping.is_about(e.read(), "isn't text"))
+  assert_eq(e.read_bytes().hex(), "ff00")
+
+  // Larger than what is read in one go, with the text where two parts meet.
+  let large = "{"-".repeat(disk.PART + 5)}here{"-".repeat(disk.PART)}"
+  fs.write("{d}/large", large)
+  assert_eq(files.find(d).contains("here").count(), 1)
+  assert_eq(files.find(d).contains("nowhere").count(), 0)
+  assert(files.find(d).name("large").all()[0].read() == large)
+}
+
+/*
+  Names that aren't UTF-8 on every system: as c/disk.c gives them for a folder
+  whose own name isn't, without that folder being there.
+*/
+fn test_odd_names_everywhere() -> ! {
+  let d = helping.tree(["a=1", "b/"])
+  let odd = "x".to_bytes() + helping.bytes([0xFF, 47])
+  assert_eq(paths.shown(odd), "x�/")
+  assert_eq(paths.shown("é".to_bytes() + odd), "éx�/")
+  assert_eq((disk.odd(odd) ?? "".to_bytes()).len(), 3)
+  let listed = disk.list(d.to_bytes(), odd, disk.SORTED | disk.INFO)
+  let set = plan.Settings()
+  var w = walk.walk([], plan.plan(set))
+  w.text = listed.text
+  w.at = disk.START
+  w.depth = 1
+  w.prefix = 5
+  w.start = 5
+  w.raw_start = 3
+  w.next()
+  let a = w.entry ?? panic("nothing found")
+  assert_eq(a.path, "x�/a")
+  assert_eq(a.raw().hex(), "78ff2f61")
+  assert_eq(a.relative(), "a")
+  assert_eq(a.size(), 1)
+  let same_ = same.difference([a], [a], "sizes")
+  assert(same_.is_same())
+  assert_eq(same.difference([a], [], "sizes").only_left, ["a"])
+}
+
+fn test_what_the_system_says() {
+  // A file that opens and can't be read (Linux), a descriptor that isn't (macOS).
+  let one = helping.why(disk.read("/proc/self/mem".to_bytes(), 0, 10))
+  let two = helping.why(disk.info("/dev/fd/99".to_bytes(), true))
+  assert(one.contains("couldn't be read") or two.contains("system error"), "{one} {two}")
+  match disk.failure("write", "a".to_bytes(), "uthe disk is full").kind {
+    Unavailable -> {}
+    _ -> assert(false)
+  }
+  match process.wait(spawn no_reason()) {
+    Crashed(message) -> assert(message.contains("without a reason"), message)
+    _ -> assert(false)
+  }
+}
+
+fn no_reason() {
+  let _ = disk.as_error(1)
+}

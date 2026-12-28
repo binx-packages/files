@@ -1,0 +1,213 @@
+/*
+  together: a search on several cores.
+
+  This process keeps the folders that are left, and hands them to the others, a
+  few at a time. Each tells what is in them, and which folders are to be looked
+  into next. In the end everything is put in the order that one process alone
+  would have found it in.
+*/
+
+import finding.plan.{Plan}
+import finding.walk.{Item, Job, Problem}
+import ignoring.levels.{Level}
+import places.entry.{Entry}
+import process
+
+// Folders in one message, at most: a message takes longer than a small folder.
+let TOGETHER = 16
+
+// The rules for a folder, without the rules themselves: each process reads the
+// files that it needs, once.
+type Source {
+  file: Bytes
+  from: Int
+}
+
+type Task {
+  id: Int
+  root: Int
+  folder: Entry
+  sources: List[Source]
+  own: Bool
+  chain: List[Int]
+}
+
+type Done {
+  id: Int
+  items: List[Item]
+  problems: List[Problem]
+  sources: List[Source]
+  own: Bool
+  chain: List[Int]
+}
+
+private fn worker(plan: Plan, roots: List[Bytes], tasks: Channel[List[Task]], results: Channel[List[Done]]) {
+  var w = walk.walk(roots, plan)
+  var known: Map[String, Level] = {}
+  var root = -1
+  for some_tasks in tasks {
+    var out: List[Done] = []
+    for t in some_tasks {
+      if t.root != root {
+        root = t.root
+        w.begin(roots[root])
+        w.problems = []
+        known = {}
+      }
+
+      // A process that has seen the rules of very many folders forgets them.
+      if known.len() > 256 {
+        known = {}
+      }
+      var levels: List[Level] = []
+      for s in t.sources {
+        let key = s.file.hex()
+        let level = match known[key] {
+          some(l) -> l
+          none -> w.level(s.file, s.from)
+        }
+        known[key] = level
+        levels.push(level)
+      }
+      w.problems = []
+      w.look_into(Job(t.folder, levels, t.own, t.chain))
+      var sources: List[Source] = []
+      for l in w.levels {
+        sources.push(Source(l.file, l.from))
+      }
+      var chain: List[Int] = []
+      if plan.set.follow {
+        chain = t.chain
+        chain.push(w.disk)
+        chain.push(w.number)
+      }
+      out.push(Done(t.id, w.items, w.problems, sources, w.own, chain))
+    }
+    results.send(out)
+  }
+}
+
+type Search {
+  entries: List[Entry]
+  problems: List[Problem]
+}
+
+fn search(roots: List[Bytes], plan: Plan) -> Search {
+  let tasks: Channel[List[Task]] = channel()
+  let results: Channel[List[Done]] = channel()
+  for _i in 0..plan.set.cores {
+    // Your own functions run there: when one crashes, this process does too.
+    process.link(spawn worker(plan, roots, tasks, results))
+  }
+
+  // What each task found, and the tasks for the folders in it, in order.
+  var items: List[List[Item]] = []
+  var below: List[List[Int]] = []
+  var root_of: List[Int] = []
+  var problems: List[Problem] = []
+  var starts: List[Item] = []
+
+  var w = walk.walk(roots, plan)
+  var waiting = 0
+  for i in 0..roots.len() {
+    w.entry = none
+    w.waiting = none
+    w.begin(roots[i])
+    match w.waiting {
+      some(folder) -> {
+        starts.push(Item(folder, plan.set.with_start and (plan.accepts(folder) ?? false), true))
+        tasks.send([Task(items.len(), i, folder, [], false, [])])
+        waiting += 1
+        items.push([])
+        below.push([])
+        root_of.push(i)
+      }
+      none -> match w.entry {
+        some(file) -> starts.push(Item(file, true, false))
+        none -> {}
+      }
+    }
+  }
+  for p in w.problems {
+    problems.push(p)
+  }
+
+  while waiting > 0 {
+    let some_done = results.receive() ?? []
+    waiting -= 1
+    var next: List[Task] = []
+    for d in some_done {
+      for p in d.problems {
+        problems.push(p)
+      }
+      var ids: List[Int] = []
+      for item in d.items {
+        if item.enters {
+          let id = items.len()
+          items.push([])
+          below.push([])
+          root_of.push(root_of[d.id])
+          ids.push(id)
+          next.push(Task(id, root_of[d.id], item.entry, d.sources, d.own, d.chain))
+          if next.len() == TOGETHER {
+            tasks.send(next)
+            waiting += 1
+            next = []
+          }
+        }
+      }
+      items[d.id] = d.items
+      below[d.id] = ids
+    }
+    if next.len() > 0 {
+      tasks.send(next)
+      waiting += 1
+    }
+  }
+  tasks.close()
+  Search(in_order(starts, items, below, plan.set.contents_first), problems)
+}
+
+// Where a list of items is.
+type Place {
+  task: Int // -1: the folders that were asked for
+  at: Int
+  folders: Int // how many folders came before
+}
+
+private fn in_order(starts: List[Item], items: List[List[Item]], below: List[List[Int]], contents_first: Bool) -> List[Entry] {
+  var out: List[Entry] = []
+  var open: List[Place] = []
+  var here = Place(-1, 0, 0)
+  while true {
+    let list = here.task < 0 ? starts : items[here.task]
+    if here.at == list.len() {
+      match open.last() {
+        some(p) -> {
+          let _ = open.pop()
+          here = p
+        }
+        none -> break
+      }
+
+      // Back from the folder: it comes after what was in it.
+      let folder = (here.task < 0 ? starts : items[here.task])[here.at - 1]
+      if contents_first and folder.given {
+        out.push(folder.entry)
+      }
+      continue
+    }
+    let item = list[here.at]
+    here.at += 1
+    if item.given and not (contents_first and item.enters) {
+      out.push(item.entry)
+    }
+    if item.enters {
+      let task = here.task < 0 ? here.folders : below[here.task][here.folders]
+      here.folders += 1
+      open.push(here)
+      here = Place(task, 0, 0)
+    }
+  }
+  out
+}

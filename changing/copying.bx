@@ -1,0 +1,769 @@
+/*
+  copying: whole folders, copied or moved.
+
+    files.copying("public", "backup/public").existing("skip").run()?
+
+  A walk (finding/walk.bx) says what there is to copy, and each thing goes to the
+  same place under the new folder. Folders get their permissions and dates at the
+  end, because a file that comes in changes them.
+*/
+
+import changing.removing
+import changing.writing
+import finding.finder.{Finder}
+import finding.walk.{Problem, Walk}
+import ignoring.repository
+import paths.paths
+import places.disk.{Info}
+import places.entry.{Entry}
+import places.modes
+import process
+
+// What happens to a file that is there already.
+enum Existing {
+  Replace = "replace"
+  Skip = "skip"
+  Older = "older" // replaced when it's older than the one that comes
+  Fail = "fail"
+}
+
+// And to a folder.
+enum ExistingFolder {
+  Merge = "merge"          // the new files go in beside those that are there
+  Clear = "clear"          // everything in it goes away first
+  LeaveAlone = "leave-alone" // nothing goes in
+  Refuse = "refuse"
+}
+
+enum Links {
+  Keep = "keep"     // a link stays a link, with the same text
+  Follow = "follow" // what it leads to is copied
+  LeaveOut = "leave-out"
+}
+
+// How far a copy is. The totals are 0 unless it `counts` first.
+type Progress {
+  path: String
+  files: Int = 0
+  bytes: Int = 0
+  total_files: Int = 0
+  total_bytes: Int = 0
+
+  // From 0 to 100, of the bytes.
+  fn percent(self) -> Int {
+    self.total_bytes == 0 ? 0 : self.bytes * 100 / self.total_bytes
+  }
+}
+
+type Copied {
+  files: Int = 0
+  folders: Int = 0
+  links: Int = 0
+  bytes: Int = 0
+  skipped: Int = 0 // there already, and left as they were
+  others: Int = 0  // pipes, sockets and devices: they aren't copied
+  stopped: Bool = false // your function said so
+  renamed: Bool = false // moved in one step, whatever was in it: nothing was counted
+  problems: List[Problem] = []
+}
+
+type Copying {
+  from: Finder
+  root: String
+  to: String
+  moves: Bool = false
+  whole: Bool = false // everything in it: a move can then be one step
+  on_file: Existing = Replace
+  on_folder: ExistingFolder = Merge
+  on_link: Links = Keep
+  permissions: Bool = true
+  times: Bool = true
+  owner: Bool = false
+  sync: Bool = false
+  share: Bool = true
+  counts: Bool = false
+  tells: (fn(Progress) -> Bool)? = none
+  names: (fn(String) -> String)? = none
+  processes: Int = 1
+
+  // ------------------------------------------------ settings
+
+  // A file that is there already: "replace" (the default), "skip", "older" or
+  // "fail".
+  fn existing(self, what: Existing) -> Copying {
+    var out = self
+    out.on_file = what
+    out
+  }
+
+  // A folder that is there already: "merge" (the default), "clear",
+  // "leave-alone" or "refuse".
+  fn existing_folder(self, what: ExistingFolder) -> Copying {
+    var out = self
+    out.on_folder = what
+    out
+  }
+
+  // "keep" (the default), "follow" or "leave-out".
+  fn links(self, what: Links) -> Copying {
+    var out = self
+    out.on_link = what
+    out
+  }
+
+  // The new files have the permissions that the system gives to new ones.
+  fn without_permissions(self) -> Copying {
+    var out = self
+    out.permissions = false
+    out
+  }
+
+  // The new files were changed now, and not when the old ones were.
+  fn without_times(self) -> Copying {
+    var out = self
+    out.times = false
+    out
+  }
+
+  // The same user and group: only an administrator may give files away.
+  fn with_owner(self) -> Copying {
+    var out = self
+    out.owner = true
+    out
+  }
+
+  // Waits until every file is really on the disk: much slower.
+  fn synced(self) -> Copying {
+    var out = self
+    out.sync = true
+    out
+  }
+
+  // Really copies every byte, also where the disk could share them.
+  fn without_sharing(self) -> Copying {
+    var out = self
+    out.share = false
+    out
+  }
+
+  // Calls your function after each file, and after each 4 MB of a large one.
+  // When it gives false, the copy stops there.
+  fn progress(self, tell: fn(Progress) -> Bool) -> Copying {
+    var out = self
+    out.tells = tell
+    out
+  }
+
+  // Looks at everything before it starts, so that Progress has the totals.
+  fn counted(self) -> Copying {
+    var out = self
+    out.counts = true
+    out
+  }
+
+  // Another place for each: your function gets the path inside the folder.
+  fn renamed(self, name: fn(String) -> String) -> Copying {
+    var out = self
+    out.names = name
+    out
+  }
+
+  // Copies so many files at the same time.
+  fn cores(self, n: Int) -> Copying {
+    var out = self
+    out.processes = n
+    out
+  }
+
+  // ------------------------------------------------ the work
+
+  fn run(self) -> Copied! {
+    if self.to == "" {
+      return Invalid("a copy needs a place to go to")
+    }
+    if self.moves and (self.on_link == Follow or self.from.set.follow) {
+      return Invalid("a move keeps links or leaves them out: what they lead to belongs somewhere else")
+    }
+    let from = self.root.to_bytes()
+    let to = without_end(self.to.to_bytes())
+    let source = disk.info(from, true)
+    if source.kind == disk.Folder {
+      refuse_inside(from, to, self.on_folder == Clear)
+    }
+    if self.moves and self.whole {
+      match self.move_whole(without_end(from), to, source) {
+        ok(result) -> match result {
+          some(c) -> return c
+          none -> {} // on another disk, or into a folder that is there
+        }
+        err(e) -> return e
+      }
+    }
+    var set = self.from.set
+    set.with_start = false
+    if self.on_link == Follow {
+      set.follow = true
+      set.once = true
+    }
+    var c = Copier(set: self, to: to, way: Way(self.on_file, self.numbers(), self.moves), skip: set.skip_problems)
+    if self.counts {
+      c.count(Finder([self.root], set).files().all())
+    }
+    var w = Finder([self.root], set).walk()
+    c.all(w, source)
+    if c.done.problems.len() > 0 and not c.skip {
+      return c.done.problems[0].error
+    }
+    c.done
+  }
+
+  private fn numbers(self) -> Int {
+    (
+      (self.share ? disk.SHARE : 0)
+      + (self.permissions ? disk.KEEP_MODE : 0)
+      + (self.times ? disk.KEEP_TIMES : 0)
+      + (self.owner ? disk.KEEP_OWNER : 0)
+      + (self.sync ? disk.SYNC : 0)
+    )
+  }
+
+  // With another name for all of it, in one step. None when that can't be done.
+  private fn move_whole(self, from: Bytes, to: Bytes, source: Info) -> Copied?! {
+    if from == to {
+      return Invalid("\"{self.root}\" can't be moved to itself")
+    }
+    let link = disk.info(from, false)
+    let first: Bool! = disk.rename(from, to, true)
+    let done = first catch e {
+      match e.kind {
+        NotFound -> {
+          make_parents(to)
+          disk.rename(from, to, true)
+        }
+        Conflict -> {
+          let there = disk.info(to, false)
+          // Another name for one file (a hard link): both would stay.
+          if there.same_file(link) and link.links > 1 {
+            return Conflict("\"{self.root}\" and \"{self.to}\" are two names of the same file")
+          }
+          if source.kind == disk.Folder {
+            return self.move_over_folder(from, to, there)
+          }
+          if there.kind == disk.Folder {
+            return e
+          }
+          match decide(self.on_file, link, there) {
+            Leaves -> return Copied(skipped: 1)
+            Refuses -> return e
+            Takes -> disk.rename(from, to, false)
+          }
+        }
+        _ -> return e
+      }
+    }
+    done ? Copied(renamed: true) : none
+  }
+
+  private fn move_over_folder(self, from: Bytes, to: Bytes, there: Info) -> Copied?! {
+    match self.on_folder {
+      Merge -> none
+      LeaveAlone -> Copied(skipped: 1)
+      Refuse -> Conflict("could not move to \"{self.to}\": it exists already")
+      Clear -> {
+        removing.remove(to, there.kind == disk.Folder)
+        disk.rename(from, to, true) ? Copied(renamed: true) : none
+      }
+    }
+  }
+}
+
+// What to do with a file that is there already.
+private enum Answer {
+  Takes
+  Leaves
+  Refuses
+}
+
+private fn decide(what: Existing, comes: Info, there: Info) -> Answer {
+  match what {
+    Replace -> Takes
+    Skip -> Leaves
+    Fail -> Refuses
+    Older -> there.changed_ns < comes.changed_ns ? Takes : Leaves
+  }
+}
+
+private fn without_end(path: Bytes) -> Bytes {
+  var end = path.len()
+  while end > 1 and path.byte(end - 1) == 47 {
+    end -= 1
+  }
+  path.slice(0, end)
+}
+
+// The folder that a path is in: "." when it has no `/`.
+fn parent(path: Bytes) -> Bytes {
+  var i = path.len() - 1
+  while i >= 0 and path.byte(i) != 47 {
+    i -= 1
+  }
+  while i > 0 and path.byte(i - 1) == 47 {
+    i -= 1
+  }
+  i < 0 ? ".".to_bytes() : path.slice(0, i == 0 ? 1 : i)
+}
+
+// Makes the folders above `path` that aren't there.
+fn make_parents(path: Bytes) -> ! {
+  var missing: List[Bytes] = []
+  var at = parent(path)
+  while not repository.is_there(at) and at.len() > 1 {
+    missing.push(at)
+    at = parent(at)
+  }
+  var i = missing.len() - 1
+  while i >= 0 {
+    let made: ! = disk.make_folder(missing[i], modes.FOLDER)
+    made catch e {
+      // Another process may have made it meanwhile.
+      if not repository.is_there(missing[i]) {
+        return e
+      }
+    }
+    i -= 1
+  }
+}
+
+// A folder can't be copied into itself: there would always be more to copy.
+private fn refuse_inside(from: Bytes, to: Bytes, clears: Bool) -> ! {
+  let source = disk.real(from)
+  var there = to
+  while not repository.is_there(there) and there.len() > 1 {
+    there = parent(there)
+  }
+  let place = disk.real(there)
+  if is_in(place, source) {
+    return Invalid("\"{paths.shown(from)}\" can't go to \"{paths.shown(to)}\": that is inside it")
+  }
+  if clears and there == to and is_in(source, place) {
+    return Invalid("\"{paths.shown(to)}\" can't be cleared first: \"{paths.shown(from)}\" is inside it")
+  }
+}
+
+// Whether the real path `path` is the folder, or inside it.
+private fn is_in(path: Bytes, folder: Bytes) -> Bool {
+  if path.len() < folder.len() or path.slice(0, folder.len()) != folder {
+    return false
+  }
+  path.len() == folder.len() or folder.len() == 1 or path.byte(folder.len()) == 47
+}
+
+// ================================================================ one file
+
+private type Task {
+  from: Bytes
+  to: Bytes
+  path: String
+}
+
+private type Outcome {
+  path: String
+  from: Bytes
+  bytes: Int = 0
+  skipped: Bool = false
+  stopped: Bool = false
+  gone: Bool = false // the file isn't there any more
+  moved: Bool = false // by its name alone: the old one is gone already
+  error: Error? = none
+}
+
+// How to copy one: see Copying.
+private type Way {
+  on_file: Existing
+  how: Int
+  moves: Bool
+}
+
+private fn copy_one(t: Task, way: Way, told: fn(Int) -> Bool) -> Outcome {
+  match copied(t, way, told) {
+    ok(outcome) -> outcome
+    err(e) -> Outcome(t.path, t.from, error: e)
+  }
+}
+
+private fn copied(t: Task, way: Way, told: fn(Int) -> Bool) -> Outcome! {
+  let first = put(t, t.to, true, way, told) catch e {
+    match e.kind {
+      NotFound -> {
+        if not repository.is_there(t.from) {
+          return Outcome(t.path, t.from, gone: true)
+        }
+        make_parents(t.to)
+        return put(t, t.to, true, way, told)
+      }
+      Conflict -> return over(t, way, told)
+      _ -> return e
+    }
+  }
+  first
+}
+
+// To where a file is already.
+private fn over(t: Task, way: Way, told: fn(Int) -> Bool) -> Outcome! {
+  let comes = disk.info(t.from, true)
+  let there = disk.info(t.to, false)
+  if there.same_file(comes) {
+    return Invalid("\"{t.path}\" can't be copied to itself")
+  }
+  if there.kind == disk.Folder {
+    return Conflict("could not copy to \"{paths.shown(t.to)}\": there is a folder")
+  }
+  match decide(way.on_file, comes, there) {
+    Leaves -> return Outcome(t.path, t.from, skipped: true)
+    Refuses -> return Conflict("could not copy to \"{paths.shown(t.to)}\": it exists already")
+    Takes -> {}
+  }
+  if way.moves and disk.rename(t.from, t.to, false) {
+    return Outcome(t.path, t.from, bytes: comes.size, moved: true)
+  }
+
+  // The old one stays until the new one is whole.
+  let new = writing.beside(t.to)
+  let out = put(t, new, false, way, told)
+  if not out.stopped {
+    let _ = disk.rename(new, t.to, false) catch e {
+      disk.remove(new, false) catch _ {}
+      return e
+    }
+  }
+  out
+}
+
+// To where nothing is.
+private fn put(t: Task, to: Bytes, may_move: Bool, way: Way, told: fn(Int) -> Bool) -> Outcome! {
+  if may_move and way.moves {
+    let size = disk.info(t.from, false).size
+    if disk.rename(t.from, to, true) {
+      return Outcome(t.path, t.from, bytes: size, moved: true)
+    }
+  }
+  let bytes = disk.copy_new(t.from, to, way.how, told)
+  Outcome(t.path, t.from, bytes: bytes < 0 ? 0 : bytes, stopped: bytes < 0)
+}
+
+private fn copy_worker(way: Way, tasks: Channel[Task], out: Channel[Outcome]) {
+  for t in tasks {
+    out.send(copy_one(t, way, fn(_n) => true))
+  }
+}
+
+// ================================================================ all of them
+
+private type Later {
+  from: Bytes
+  to: Bytes
+  info: Info
+  made: Bool
+}
+
+type Copier {
+  set: Copying
+  to: Bytes
+  way: Way
+  skip: Bool
+  done: Copied = Copied()
+  far: Progress = Progress("")
+
+  // The folders, for the end.
+  later: List[Later] = []
+
+  // Files that other processes are copying.
+  waiting: Int = 0
+
+  // Whether the folder that was made last can be gone into.
+  open: Bool = true
+
+  private fn ends(self) -> Bool {
+    self.done.stopped or (self.done.problems.len() > 0 and not self.skip)
+  }
+
+  private var fn problem(self, path: String, e: Error) {
+    self.done.problems.push(Problem(path, e))
+  }
+
+  var fn count(self, files: List[Entry]) {
+    for e in files {
+      self.far.total_files += 1
+      self.far.total_bytes += e.size() ?? 0
+    }
+  }
+
+  // Where an entry goes to.
+  private fn place(self, e: Entry, start: Int) -> Bytes {
+    if e.depth == 0 {
+      return self.to
+    }
+    let folder = self.to.byte(self.to.len() - 1) == 47 ? self.to : self.to + "/".to_bytes()
+    match self.set.names {
+      some(name) -> folder + name(e.relative()).to_bytes()
+      none -> folder + e.raw().slice(start, e.raw().len())
+    }
+  }
+
+  var fn all(self, walk_: Walk, source: Info) {
+    var w = walk_
+    let tasks: Channel[Task] = channel(64)
+    let results: Channel[Outcome] = channel()
+    if self.set.processes > 1 {
+      for _i in 0..self.set.processes {
+        process.link(spawn copy_worker(self.way, tasks, results))
+      }
+    }
+    if source.kind == disk.Folder {
+      self.folder(self.set.root.to_bytes(), self.to, self.set.root, true)
+    }
+    while self.open and not self.ends() {
+      w.next()
+      for p in w.problems {
+        self.done.problems.push(p)
+      }
+      w.problems = []
+      let e = match w.entry {
+        some(e) -> e
+        none -> break
+      }
+      let to = self.place(e, w.raw_start)
+      match e.kind {
+        Folder -> {
+          self.folder(e.raw(), to, e.path, false)
+          if not self.open {
+            w.skip_folder()
+            self.open = true
+          }
+        }
+        File -> {
+          let t = Task(e.raw(), to, e.path)
+          if self.set.processes > 1 {
+            tasks.send(t)
+            self.waiting += 1
+            while self.waiting > 0 {
+              match results.receive_within(0) {
+                Message(o) -> self.note(o)
+                _ -> break
+              }
+            }
+          } else {
+            self.note(copy_one(t, self.way, self.teller(e.path)))
+          }
+        }
+        Link -> self.link(e, to)
+        Other -> self.done.others += 1
+      }
+    }
+    tasks.close()
+    while self.waiting > 0 {
+      self.note(results.receive() ?? panic("files: a process that copies went away"))
+    }
+    if not self.ends() {
+      self.finish_folders()
+    }
+  }
+
+  // For the parts of a large file.
+  private fn teller(self, path: String) -> fn(Int) -> Bool {
+    let far = self.far
+    match self.set.tells {
+      some(tell) -> fn(n: Int) -> Bool {
+        var now = far
+        now.path = path
+        now.bytes += n
+        tell(now)
+      }
+      none -> fn(_n: Int) => true
+    }
+  }
+
+  // What became of a file.
+  private var fn note(self, o: Outcome) {
+    if self.set.processes > 1 {
+      self.waiting -= 1
+    }
+    match o.error {
+      some(e) -> {
+        self.problem(o.path, e)
+        return
+      }
+      none -> {}
+    }
+    if o.gone {
+      return
+    }
+    if o.stopped {
+      self.done.stopped = true
+      return
+    }
+    if o.skipped {
+      self.done.skipped += 1
+    } else {
+      self.done.files += 1
+      self.done.bytes += o.bytes
+      if self.set.moves and not o.moved {
+        self.take_away(o.from, o.path)
+      }
+    }
+    self.far.files += 1
+    self.far.bytes += o.bytes
+    self.far.path = o.path
+    match self.set.tells {
+      some(tell) -> if not tell(self.far) {
+        self.done.stopped = true
+      }
+      none -> {}
+    }
+  }
+
+  // Moved: what was copied goes away.
+  private var fn take_away(self, from: Bytes, path: String) {
+    disk.remove(from, false) catch e {
+      self.problem(path, e)
+    }
+  }
+
+  private var fn link(self, e: Entry, to: Bytes) {
+    if self.set.on_link == LeaveOut {
+      self.done.skipped += 1
+      return
+    }
+    match self.linked(e, to) {
+      ok(yes) -> if yes {
+        self.done.links += 1
+        if self.set.moves {
+          self.take_away(e.raw(), e.path)
+        }
+      } else {
+        self.done.skipped += 1
+      }
+      err(problem) -> self.problem(e.path, problem)
+    }
+  }
+
+  // False when there was something that had to stay.
+  private fn linked(self, e: Entry, to: Bytes) -> Bool! {
+    let target = disk.read_link(e.raw())
+    match disk.link(target, to, false) {
+      ok -> return true
+      err(NotFound) -> {
+        make_parents(to)
+        disk.link(target, to, false)
+        return true
+      }
+      err(Conflict) -> {}
+      err(problem) -> return problem
+    }
+    let there = disk.info(to, false)
+    if there.kind == disk.Folder {
+      return Conflict("could not make the link \"{paths.shown(to)}\": there is a folder")
+    }
+    match decide(self.set.on_file, disk.info(e.raw(), false), there) {
+      Leaves -> return false
+      Refuses -> return Conflict("could not make the link \"{paths.shown(to)}\": it exists already")
+      Takes -> {}
+    }
+    let new = writing.beside(to)
+    disk.link(target, new, false)
+    disk.rename(new, to, false)
+  }
+
+  // Makes the folder; `open` says whether to go into it.
+  private var fn folder(self, from: Bytes, to: Bytes, path: String, first: Bool) {
+    self.open = true
+    match self.folder_made(from, to, first) {
+      ok(made) -> {
+        if made.leave {
+          self.done.skipped += 1
+          self.open = false
+          return
+        }
+        if made.new {
+          self.done.folders += 1
+        }
+        self.later.push(Later(from, to, made.info, made.new))
+      }
+      err(e) -> {
+        self.problem(path, e)
+        self.open = false
+      }
+    }
+  }
+
+  private fn folder_made(self, from: Bytes, to: Bytes, first: Bool) -> Made! {
+    let info = disk.info(from, true)
+
+    // Its own permissions come at the end: it may be one that can't be written.
+    let mode = self.set.permissions ? modes.OWN_FOLDER : modes.FOLDER
+    match disk.make_folder(to, mode) {
+      ok -> return Made(info, true)
+      err(NotFound) -> {
+        make_parents(to)
+        disk.make_folder(to, mode)
+        return Made(info, true)
+      }
+      err(Conflict) -> {}
+      err(e) -> return e
+    }
+
+    // Only the first may be a link: one further down could lead anywhere.
+    let there = disk.info(to, first)
+    if there.kind != disk.Folder {
+      if self.set.on_file == Replace and not first {
+        disk.remove(to, false)
+        disk.make_folder(to, mode)
+        return Made(info, true)
+      }
+      return Conflict("could not make the folder \"{paths.shown(to)}\": there is a file or a link")
+    }
+    match self.set.on_folder {
+      Merge -> {}
+      Clear -> disk.clear(to)
+      LeaveAlone -> return Made(info, false, true)
+      Refuse -> return Conflict("could not make the folder \"{paths.shown(to)}\": it exists already")
+    }
+    Made(info, false)
+  }
+
+  // From the last to the first, since each changes the dates of the one above.
+  private var fn finish_folders(self) {
+    var i = self.later.len() - 1
+    while i >= 0 {
+      let l = self.later[i]
+      if l.made {
+        self.like_the_old_one(l) catch e {
+          self.problem(paths.shown(l.to), e)
+        }
+      }
+      if self.set.moves {
+        // One that still has something in it stays.
+        disk.remove(l.from, true) catch _ {}
+      }
+      i -= 1
+    }
+  }
+
+  private fn like_the_old_one(self, l: Later) -> ! {
+    if self.set.owner {
+      disk.set_owner(l.to, l.info.owner, l.info.group, true)
+    }
+    if self.set.permissions {
+      disk.set_mode(l.to, l.info.mode)
+    }
+    if self.set.times {
+      disk.set_times(l.to, l.info.changed_ns, l.info.read_ns, true)
+    }
+  }
+}
+
+private type Made {
+  info: Info
+  new: Bool
+  leave: Bool = false
+}

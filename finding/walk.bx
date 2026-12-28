@@ -1,0 +1,578 @@
+/*
+  walk: goes through folders, one entry at a time.
+
+  Of each folder that it's in, it keeps what the folder holds as one text
+  (places/disk.bx), and where it is in it. So it needs memory for the folders
+  above it alone, and no open file, however deep it goes.
+
+    var w = finder.walk()?
+    while true {
+      w.next()
+      match w.entry { some(e) -> ...  none -> break }
+    }
+*/
+
+import finding.plan.{Plan}
+import finding.sorting
+import ignoring.levels.{Level}
+import ignoring.repository.{Repository}
+import ignoring.rules
+import paths.paths
+import places.disk.{Info}
+import places.entry.{Entry}
+
+// What went wrong while walking. The walk went on without it.
+type Problem {
+  path: String
+  error: Error
+}
+
+// A folder that the walk is in, while it's in one below it.
+type Frame {
+  text: String
+  at: Int
+  sorted: List[Entry]
+  next: Int
+  depth: Int
+  prefix: Int
+  raw_prefix: Int
+  levels: List[Level]
+  own: Bool
+  after: Entry?
+  disk: Int
+  number: Int
+}
+
+// What to do after an entry: see `each`.
+enum Step {
+  GoOn = "go-on"
+  SkipFolder = "skip-folder" // don't look inside this folder
+  Stop = "stop"
+}
+
+// A folder to look into, by itself.
+type Job {
+  folder: Entry
+  levels: List[Level]
+  own: Bool
+  chain: List[Int] // the disk and the number of each folder above it, for links
+}
+
+// What was found in one.
+type Item {
+  entry: Entry
+  given: Bool  // it's one that is looked for
+  enters: Bool // it's a folder to look into
+}
+
+type Walk {
+  plan: Plan
+  roots: List[Bytes]
+
+  // The entry found last; none at the end.
+  entry: Entry? = none
+
+  // What couldn't be read. It isn't in the way of the rest.
+  problems: List[Problem] = []
+
+  // The folder to go into before anything else: that of `entry`.
+  waiting: Entry? = none
+  given: Int = 0
+
+  // The folder it's in: what it holds, as text or in another order as a list,
+  // and how far it is.
+  text: String = ""
+  at: Int = 0
+  sorted: List[Entry] = []
+  next_one: Int = 0
+  depth: Int = 0      // of what is in the folder
+  prefix: Int = 0     // the size of the folder's path with its `/`
+  raw_prefix: Int = 0 // the same when it isn't UTF-8
+  levels: List[Level] = []
+  own: Bool = false   // it's in a repository inside the first one
+  after: Entry? = none // the folder itself, when it comes after what it holds
+  disk: Int = 0
+  number: Int = 0
+  above: List[Frame] = []
+
+  // Of the root it's in.
+  root: Int = -1
+  start: Int = 0
+  raw_start: Int = 0
+  root_disk: Int = -1
+  repo: Repository
+  first: List[Level] = []
+  last: List[Level] = []
+  seen: Map[String, Bool] = {} // folders gone into, with `once`
+
+  // For `look_into`.
+  chain: List[Int] = []
+  items: List[Item] = []
+
+  // What `parse` read last.
+  read: Entry
+
+  // Finds the next one, to `entry`.
+  var fn next(self) {
+    self.entry = none
+    if self.plan.set.most >= 0 and self.given >= self.plan.set.most {
+      return
+    }
+    while true {
+      match self.waiting {
+        some(e) -> {
+          self.waiting = none
+          self.open(e)
+        }
+        none -> {}
+      }
+      if self.at < self.text.len() {
+        self.parse()
+        self.look_at(self.read)
+      } else if self.next_one < self.sorted.len() {
+        self.next_one += 1
+        self.look_at(self.sorted[self.next_one - 1])
+      } else if self.depth > 0 {
+        let after = self.after
+        self.close()
+        match after {
+          some(e) -> self.offer(e)
+          none -> {}
+        }
+      } else if self.root + 1 < self.roots.len() {
+        self.root += 1
+        self.begin(self.roots[self.root])
+      } else {
+        return
+      }
+      match self.entry {
+        some(_) -> {
+          self.given += 1
+          return
+        }
+        none -> {}
+      }
+    }
+  }
+
+  // Doesn't go into the folder that was just found. With `contents_first` it
+  // has been there already.
+  var fn skip_folder(self) {
+    self.waiting = none
+  }
+
+  // Leaves out the rest of the folder that the last entry is in.
+  var fn skip_rest(self) {
+    self.waiting = none
+    self.at = self.text.len()
+    self.next_one = self.sorted.len()
+  }
+
+  private var fn problem(self, path: String, e: Error) {
+    self.problems.push(Problem(path, e))
+  }
+
+  // ------------------------------------------------ one folder alone
+
+  // The rules in a file that another process found.
+  fn level(self, file: Bytes, from: Int) -> Level {
+    let any_case = self.repo.any_case or self.plan.set.any_case
+    let found = repository.rules_in(file, any_case, self.plan.set.largest_ignore) ?? none
+    Level(file, from, found ?? rules.read("".to_bytes(), false, 0))
+  }
+
+  // Everything in this folder, to `items`, without going further: for searches
+  // on several cores (finding/together.bx).
+  var fn look_into(self, job: Job) {
+    self.above = []
+    self.depth = 0
+    self.levels = job.levels
+    self.own = job.own
+    self.chain = job.chain
+    self.items = []
+    self.open(job.folder)
+    while self.at < self.text.len() or self.next_one < self.sorted.len() {
+      self.entry = none
+      self.waiting = none
+      if self.at < self.text.len() {
+        self.parse()
+      } else {
+        self.next_one += 1
+        self.read = self.sorted[self.next_one - 1]
+      }
+      let e = self.read
+      self.look_at(e)
+      let enters = match self.waiting {
+        some(_) -> true
+        none -> false
+      }
+      if enters and self.plan.set.contents_first {
+        self.offer(e)
+      }
+      match self.entry {
+        some(_) -> self.items.push(Item(e, true, enters))
+        none -> if enters {
+          self.items.push(Item(e, false, true))
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------ where it starts
+
+  var fn begin(self, path: Bytes) {
+    let shown = paths.shown(path)
+    var known = disk.info(path, false) catch e {
+      self.problem(shown, e)
+      return
+    }
+    let is_link = known.kind == disk.Link
+    if is_link {
+      known = disk.info(path, true) catch e {
+        self.problem(shown, e)
+        return
+      }
+    }
+    let bytes = disk.odd(path)
+    self.levels = []
+    self.own = false
+    self.root_disk = known.disk
+    self.repo = Repository(lead: "".to_bytes())
+    let name = rules.name_at(path)
+    if known.kind != disk.Folder {
+      self.start = shown.len() - paths.shown(path.slice(name, path.len())).len()
+      self.offer(Entry(shown, known.kind, 0, self.start, is_link, bytes, known))
+      return
+    }
+    self.start = opened(shown).len()
+    self.raw_start = raw_opened(path).len()
+    if self.plan.set.git {
+      self.find_repository(path)
+    }
+    self.first = moved(self.plan.first, self.raw_start)
+    self.last = moved(self.plan.last, self.raw_start)
+    let e = Entry(shown, disk.Folder, 0, shown.len(), is_link, bytes, known)
+    self.waiting = e
+    if self.plan.set.with_start and not self.plan.set.contents_first {
+      self.offer(e)
+    }
+  }
+
+  private var fn find_repository(self, path: Bytes) {
+    let set = self.plan.set
+    let found = repository.of(path, set.largest_ignore) catch e {
+      self.problem(paths.shown(path), e)
+      return
+    }
+    self.repo = repository.with_home(found, set.home, set.largest_ignore)
+    for e in self.repo.problems {
+      self.problem(paths.shown(path), e)
+    }
+  }
+
+  // ------------------------------------------------ in and out of a folder
+
+  private var fn open(self, e: Entry) {
+    let raw = e.raw()
+    let raw_prefix = raw_opened(raw)
+    let flags = self.plan.flags | (e.depth > 0 and not e.is_link ? disk.NO_LINK : 0)
+    let after: Entry? = self.plan.set.contents_first and (e.depth > 0 or self.plan.set.with_start) ? e : none
+    var listed = disk.Listed("", 0, 0)
+    match disk.list(raw, raw_prefix, flags) {
+      ok(l) -> listed = l
+      err(e2) -> match e2.kind {
+        NotFound -> if e.depth == 0 {
+          self.problem(e.path, e2)
+        }
+        _ -> self.problem(e.path, e2)
+      }
+    }
+    if e.depth > 0 {
+      self.above.push(
+        Frame(
+          self.text,
+          self.at,
+          self.sorted,
+          self.next_one,
+          self.depth,
+          self.prefix,
+          self.raw_prefix,
+          self.levels,
+          self.own,
+          self.after,
+          self.disk,
+          self.number
+        )
+      )
+    }
+    let text = opened(e.path)
+    self.text = listed.text
+    self.at = disk.START
+    self.sorted = []
+    self.next_one = 0
+    self.depth = e.depth + 1
+    self.prefix = text.len()
+    self.raw_prefix = raw_prefix.len()
+    self.after = after
+    self.disk = listed.disk
+    self.number = listed.number
+    if self.plan.ignores {
+      self.read_rules(raw_prefix, text)
+    }
+    if self.plan.sorts {
+      self.sort()
+    }
+  }
+
+  private var fn close(self) {
+    match self.above.last() {
+      some(f) -> {
+        let _ = self.above.pop()
+        self.text = f.text
+        self.at = f.at
+        self.sorted = f.sorted
+        self.next_one = f.next
+        self.depth = f.depth
+        self.prefix = f.prefix
+        self.raw_prefix = f.raw_prefix
+        self.levels = f.levels
+        self.own = f.own
+        self.after = f.after
+        self.disk = f.disk
+        self.number = f.number
+      }
+      none -> {
+        self.text = ""
+        self.sorted = []
+        self.depth = 0
+      }
+    }
+  }
+
+  // The rules that this folder adds: `text` and `raw` are its path with a `/`.
+  private var fn read_rules(self, raw: Bytes, text: String) {
+    let set = self.plan.set
+    if set.git {
+      // A repository inside this one has nothing to do with the rules outside.
+      if self.depth > 1 and self.text.contains("{text}.git") and repository.is_there(raw + ".git".to_bytes()) {
+        self.own = true
+        self.levels = []
+        self.add_rules(raw, ".git/info/exclude")
+      }
+      self.add_rules(raw, ".gitignore")
+    }
+    for name in set.ignore_names {
+      self.add_rules(raw, name)
+    }
+  }
+
+  private var fn add_rules(self, raw: Bytes, name: String) {
+    if name != ".git/info/exclude" and not self.text.contains("{paths.shown(raw)}{name}") {
+      return
+    }
+    let file = raw + name.to_bytes()
+    let any_case = self.repo.any_case or self.plan.set.any_case
+    match repository.rules_in(file, any_case, self.plan.set.largest_ignore) {
+      ok(found) -> match found {
+        some(r) -> self.levels.push(Level(file, raw.len(), r))
+        none -> {}
+      }
+      err(e) -> self.problem(paths.shown(file), e)
+    }
+  }
+
+  // Everything in the folder at once, in another order.
+  private var fn sort(self) {
+    var list: List[Entry] = []
+    while self.at < self.text.len() {
+      self.parse()
+      list.push(self.read)
+    }
+    self.sorted = sorting.sorted(list, self.plan.set)
+    self.text = ""
+    self.at = 0
+  }
+
+  // ------------------------------------------------ one entry
+
+  // The next one of the folder's text, to `read`: see places/disk.bx.
+  private var fn parse(self) {
+    let at = self.at
+    let flags = self.text.byte(at + 2)
+    let size = disk.number(self.text, at + 3, 4)
+    var end = at + disk.HEAD + size
+    let path = self.text.slice(at + disk.HEAD, end)
+    var kind = disk.kind_of(self.text.byte(at))
+    if flags == 0 {
+      self.read = Entry(path, kind, self.depth, self.start)
+    } else {
+      // Not UTF-8, or with an Info.
+      var bytes: Bytes? = none
+      if flags & 1 == 1 {
+        let letters = disk.number(self.text, at + 7, 3)
+        bytes = disk.unpacked(self.text, end, end + letters)
+        end += letters
+      }
+      let target = self.text.byte(at + 1)
+      let followed = target != 45 and target != 120 // - and x: a link that leads nowhere
+      if followed {
+        kind = disk.kind_of(target)
+      }
+      var known: Info? = none
+      if flags & 2 == 2 {
+        known = disk.info_at(self.text, end, kind)
+        end += disk.INFO_SIZE
+      }
+      self.read = Entry(path, kind, self.depth, self.start, followed, bytes, known)
+    }
+    self.at = end
+  }
+
+  // Whether to go into it, and whether to give it.
+  private var fn look_at(self, e: Entry) {
+    let set = self.plan.set
+    if not set.hidden and e.path.byte(self.prefix) == 46 {
+      return
+    }
+    let folder = e.kind == disk.Folder
+    let name = e.path.slice(self.prefix, e.path.len())
+    if self.plan.ignores and self.is_ignored(e, name, folder) {
+      return
+    }
+    if folder {
+      if self.plan.leaves_out(e, name) {
+        return
+      }
+      if e.is_link and self.goes_back(e) {
+        self.problem(e.path, disk.as_error(error("the link \"{e.path}\" leads back to a folder that it's in")))
+        return
+      }
+    }
+    for skip in set.skips {
+      if skip(e) {
+        return
+      }
+    }
+    if folder and self.plan.enters(e) {
+      self.wait_for(e)
+      match self.waiting {
+        some(_) -> if set.contents_first {
+          return
+        }
+        none -> {}
+      }
+    }
+    self.offer(e)
+  }
+
+  // Gives it, when it's one that is looked for.
+  private var fn offer(self, e: Entry) {
+    match self.plan.accepts(e) {
+      ok(yes) -> if yes {
+        self.entry = e
+      }
+      err(NotFound) -> {} // it has gone since
+      err(e2) -> self.problem(e.path, e2)
+    }
+  }
+
+  private fn is_ignored(self, e: Entry, name: String, folder: Bool) -> Bool {
+    let set = self.plan.set
+    if set.git and name == ".git" {
+      return true
+    }
+    let raw = e.raw()
+    var says = levels.ignored(self.first, raw, self.raw_prefix, folder)
+    if says == 0 {
+      says = levels.ignored(self.levels, raw, self.raw_prefix, folder)
+    }
+    if says == 0 and self.repo.above.len() > 0 and not self.own {
+      let whole = self.repo.lead + raw.slice(self.raw_start, raw.len())
+      says = levels.ignored(self.repo.above, whole, whole.len() - raw.len() + self.raw_prefix, folder)
+    }
+    if says == 0 {
+      says = levels.ignored(self.last, raw, self.raw_prefix, folder)
+    }
+    says == 1
+  }
+
+  // Whether a link leads to a folder that the walk is in.
+  private fn goes_back(self, e: Entry) -> Bool {
+    let info = e.info_or_none()
+    if info.disk == self.disk and info.number == self.number {
+      return true
+    }
+    for f in self.above {
+      if info.disk == f.disk and info.number == f.number {
+        return true
+      }
+    }
+    for i in 0..self.chain.len() / 2 {
+      if info.disk == self.chain[i * 2] and info.number == self.chain[i * 2 + 1] {
+        return true
+      }
+    }
+    false
+  }
+
+  // The walk goes into it next: but not to another disk with `same_disk`, and
+  // with `once` not to a folder that it has seen.
+  private var fn wait_for(self, e: Entry) {
+    let set = self.plan.set
+    if set.same_disk or set.once {
+      let info = e.info_or_none()
+      if set.same_disk and info.disk != self.root_disk {
+        return
+      }
+      if set.once {
+        let key = "{info.disk} {info.number}"
+        if self.seen.has(key) {
+          return
+        }
+        self.seen[key] = true
+      }
+    }
+    self.waiting = e
+  }
+}
+
+// A folder's path with what goes between it and a name: "src/", "/", and "" for
+// ".", so that names there are "main.bx" and not "./main.bx".
+private fn opened(path: String) -> String {
+  if path == "." {
+    return ""
+  }
+  path.ends_with("/") ? path : "{path}/"
+}
+
+private fn raw_opened(path: Bytes) -> Bytes {
+  if path.len() == 1 and path.byte(0) == 46 {
+    return "".to_bytes()
+  }
+  path.byte(path.len() - 1) == 47 ? path : path + "/".to_bytes()
+}
+
+// The same rules, for paths whose first `from` bytes aren't about them.
+private fn moved(levels: List[Level], from: Int) -> List[Level] {
+  var out: List[Level] = []
+  for l in levels {
+    out.push(Level(l.file, from, l.rules))
+  }
+  out
+}
+
+fn start(roots: List[String], plan: Plan) -> Walk! {
+  var bytes: List[Bytes] = []
+  for root in roots {
+    if root == "" {
+      return Invalid("a search needs a folder: \".\" is the one where the program runs")
+    }
+    bytes.push(root.to_bytes())
+  }
+  walk(bytes, plan)
+}
+
+fn walk(roots: List[Bytes], plan: Plan) -> Walk {
+  let nothing = "".to_bytes()
+  Walk(plan: plan, roots: roots, repo: Repository(lead: nothing), read: Entry("", disk.Other, 0, 0))
+}

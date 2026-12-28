@@ -1,0 +1,103 @@
+/*
+  sorting: which of two entries comes first.
+*/
+
+import finding.plan.{Settings, Sort}
+import places.entry.{Entry}
+
+// As people count: file2 before file10. Capitals don't matter, unless that is
+// the only difference.
+fn natural(a: String, b: String) -> Bool {
+  var i = 0
+  var j = 0
+  while i < a.len() and j < b.len() {
+    let x = a.byte(i)
+    let y = b.byte(j)
+    if digit(x) and digit(y) {
+      // Without the zeros in front, the longer number is the larger one.
+      while i < a.len() and a.byte(i) == 48 {
+        i += 1
+      }
+      while j < b.len() and b.byte(j) == 48 {
+        j += 1
+      }
+      var m = i
+      var n = j
+      while m < a.len() and digit(a.byte(m)) {
+        m += 1
+      }
+      while n < b.len() and digit(b.byte(n)) {
+        n += 1
+      }
+      if m - i != n - j {
+        return m - i < n - j
+      }
+      while i < m {
+        if a.byte(i) != b.byte(j) {
+          return a.byte(i) < b.byte(j)
+        }
+        i += 1
+        j += 1
+      }
+      continue
+    }
+    let s = small(x)
+    let t = small(y)
+    if s != t {
+      return s < t
+    }
+    i += 1
+    j += 1
+  }
+  if a.len() - i != b.len() - j {
+    return a.len() - i < b.len() - j
+  }
+  a < b
+}
+
+private fn digit(b: Int) -> Bool {
+  b >= 48 and b <= 57
+}
+
+private fn small(b: Int) -> Int {
+  b >= 65 and b <= 90 ? b + 32 : b
+}
+
+// What an entry is sorted by, when it's a number. A file that has gone is 0.
+private fn weight(e: Entry, sort: Sort) -> Int {
+  let info = e.info_or_none()
+  sort == plan.Size ? info.size : info.changed_ns
+}
+
+private type Weighed {
+  entry: Entry
+  weight: Int
+}
+
+// In the order that was asked for. What is equal in it stays in order of name,
+// which is how entries come.
+fn sorted(list: List[Entry], set: Settings) -> List[Entry] {
+  var out = list
+  match set.by {
+    some(before) -> out.sort_with(before)
+    none -> match set.sort {
+      Name, Unsorted -> {}
+      Natural -> out.sort_with(fn(a, b) => natural(a.path, b.path))
+      Extension -> out.sort_with(fn(a, b) => a.extension() < b.extension())
+      Size, Changed -> {
+        var all: List[Weighed] = []
+        for e in list {
+          all.push(Weighed(e, weight(e, set.sort)))
+        }
+        all.sort_with(fn(a, b) => a.weight < b.weight)
+        for i in 0..all.len() {
+          out[i] = all[i].entry
+        }
+      }
+    }
+  }
+  if set.reversed {
+    out.reverse()
+  }
+  out
+}

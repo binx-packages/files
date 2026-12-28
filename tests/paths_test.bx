@@ -1,0 +1,69 @@
+import files
+import helping
+
+fn test_parts() {
+  for c in [
+    ["src/main.bx", "main.bx", "src", "bx", "main"],
+    ["main.bx", "main.bx", ".", "bx", "main"],
+    ["/etc", "etc", "/", "", "etc"],
+    ["/", "", "/", "", ""],
+    ["a//b.tar.gz", "b.tar.gz", "a", "gz", "b.tar"],
+    [".env", ".env", ".", "", ".env"],
+    ["a/b/", "b", "a", "", "b"],
+    ["a.b/c", "c", "a.b", "", "c"],
+    ["a.", "a.", ".", "", "a"],
+    ["..", "..", ".", "", ".."],
+    ["", "", ".", "", ""]
+  ] {
+    let got = [c[0], files.name(c[0]), files.folder(c[0]), files.extension(c[0]), files.stem(c[0])]
+    assert_eq(got, c)
+  }
+}
+
+fn test_with_extension() {
+  assert_eq(files.with_extension("a/b.jpg", "png"), "a/b.png")
+  assert_eq(files.with_extension("a.b/c", "png"), "a.b/c.png")
+  assert_eq(files.with_extension("a/b.tar.gz", ""), "a/b.tar")
+  assert_eq(files.with_extension("a/b.jpg/", "png"), "a/b.png")
+}
+
+fn test_join_and_clean() {
+  assert_eq(files.join(["a", "/b/", "", "c.txt"]), "a/b/c.txt")
+  assert_eq(files.join(["/", "etc"]), "/etc")
+  assert_eq(files.join([]), "")
+  for c in [
+    ["a//b/./c/..", "a/b"],
+    ["../a/../..", "../.."],
+    ["/../a", "/a"],
+    ["./", "."],
+    ["", "."],
+    ["/", "/"],
+    ["a/..", "."],
+    ["a/b/../../../c", "../c"]
+  ] {
+    assert_eq(files.clean(c[0]), c[1])
+  }
+}
+
+fn test_relative() -> ! {
+  assert_eq(files.relative("a/b", "a/c/d"), "../c/d")
+  assert_eq(files.relative("a", "a"), ".")
+  assert_eq(files.relative("/", "/etc/x"), "etc/x")
+  assert_eq(files.relative("/a/b", "/"), "../..")
+  assert_eq(files.relative(".", "a"), "a")
+  assert_eq(files.relative("../a", "../b"), "../b")
+  assert_eq(files.relative("a", "../b"), "../../b")
+  assert(helping.why(files.relative("/a", "b")) != "")
+  assert(helping.why(files.relative("../a", "b")) != "")
+}
+
+fn test_is_in() {
+  assert(files.is_in("a/b/c", "a/b"))
+  assert(files.is_in("a/b", "a/b"))
+  assert(files.is_in("a/b", "."))
+  assert(files.is_in("/a", "/"))
+  assert(not files.is_in("a/bc", "a/b"))
+  assert(not files.is_in("a/b/../../c", "a"))
+  assert(not files.is_in("a", "/"))
+  assert(not files.is_in("../a", "."))
+}

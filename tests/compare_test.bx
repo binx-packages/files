@@ -1,0 +1,104 @@
+/*
+  Sizes, differences between two folders, and equal files.
+*/
+
+import files
+import fs
+import helping
+import time
+
+fn test_weigh() -> ! {
+  let d = helping.tree(["a=12345", "b/c=123", "b/.d=1", "l->a", "e/"])
+  files.hard_link("{d}/a", "{d}/b/again")
+  let w = files.weigh(d)
+  assert_eq([w.bytes, w.files, w.folders, w.links], [9, 4, 2, 1])
+  assert(w.disk_bytes >= 0)
+  assert_eq(files.size(d), 9)
+  assert_eq(files.size("{d}/a"), 5)
+  assert_eq(files.find(d).name("c").weigh().bytes, 3)
+  assert(helping.is_about(files.size("{d}/no"), "no such file"))
+}
+
+fn test_same() -> ! {
+  let large = "0123456789".repeat(500_000)
+  let d = helping.tree(["a=1", "b=1", "c=2", "d=22", "l->a", "x={large}", "y={large}", "z={large.slice(1, large.len())}x"])
+  assert(files.same("{d}/a", "{d}/b"))
+  assert(files.same("{d}/a", "{d}/l"))
+  assert(not files.same("{d}/a", "{d}/c"))
+  assert(not files.same("{d}/a", "{d}/d"))
+  assert(files.same("{d}/x", "{d}/y"))
+  assert(not files.same("{d}/x", "{d}/z"))
+  assert(helping.is_about(files.same(d, "{d}/a"), "only files"))
+  assert(helping.is_about(files.same("{d}/a", "{d}/no"), "no such file"))
+}
+
+fn test_compare() -> ! {
+  let d = helping.tree(
+    [
+      "l/same=1",
+      "r/same=1",
+      "l/x/changed=1",
+      "r/x/changed=2",
+      "l/longer=1",
+      "r/longer=12",
+      "l/only",
+      "r/.new",
+      "l/kind",
+      "r/kind/in",
+      "l/link->a",
+      "r/link->b",
+      "l/link2->a",
+      "r/link2->a"
+    ]
+  )
+  let c = files.compare("{d}/l", "{d}/r")
+  assert_eq(c.only_left, ["only"])
+  assert_eq(c.only_right, [".new", "kind/in"])
+  assert_eq(c.changed, ["kind", "link", "longer", "x/changed"])
+  assert(not c.is_same())
+  assert(files.compare("{d}/l", "{d}/l").is_same())
+
+  let left = files.find("{d}/l").files().name("*ed").name("longer")
+  let right = files.find("{d}/r").files().name("*ed").name("longer")
+  assert_eq(files.compare_with(left, right, "sizes").changed, ["longer"])
+  let now = time.now()
+  files.set_changed("{d}/l/x/changed", now)
+  files.set_changed("{d}/r/x/changed", now)
+  assert_eq(files.compare_with(left, right, "dates").changed, ["longer"])
+  files.set_changed("{d}/r/x/changed", now.add_days(-1))
+  assert_eq(files.compare_with(left, right, "dates").changed, ["longer", "x/changed"])
+  assert(helping.is_about(files.compare("{d}/l", "{d}/no"), "no such file"))
+}
+
+fn test_equal_files() -> ! {
+  let start = "x".repeat(5_000)
+  let d = helping.tree(
+    [
+      "a=same",
+      "b/a=same",
+      "c=else",
+      "e1",
+      "e2",
+      "l1={start}1",
+      "l2={start}1",
+      "l3={start}2",
+      "l4=y{start}",
+      "link->a",
+      "alone=longer than others"
+    ]
+  )
+  files.hard_link("{d}/a", "{d}/z")
+  let all = files.equal_files(d)
+  assert_eq(all.len(), 2)
+  assert_eq(helping.inside(all[0].files), ["l1", "l2"])
+  assert_eq(all[0].size, 5_001)
+  assert_eq(all[0].wasted(), 5_001)
+  assert_eq(helping.inside(all[1].files), ["a", "b/a"])
+  assert_eq(files.find(d).name("a").equal_files().len(), 1)
+
+  // Links that lead to one file aren't two files.
+  assert_eq(files.find(d).follow_every_link().name("link").name("z").equal_files().len(), 0)
+  fs.write_bytes("{d}/m1", start.repeat(900).to_bytes())
+  fs.write_bytes("{d}/m2", start.repeat(900).to_bytes())
+  assert_eq(files.equal_files(d)[0].size, 4_500_000)
+}

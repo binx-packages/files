@@ -1,0 +1,91 @@
+/*
+  .gitignore as a text. That the answers are git's is in git_test.bx; here is
+  what the README promises, and texts that somebody wrote to be slow.
+*/
+
+import files
+import helping
+import ignoring.rules
+
+fn test_ignores() {
+  let r = files.rules("# logs\n*.log\n!keep.log\n/build/\ndocs/*.html\n\n")
+  assert(r.ignores("a.log"))
+  assert(r.ignores("x/y/a.log"))
+  assert(not r.ignores("x/keep.log"))
+  assert(r.ignores("build/x/y"))
+  assert(r.ignores("build/"))
+  assert(not r.ignores("build"))
+  assert(not r.ignores("x/build/"))
+  assert(r.ignores("docs/a.html"))
+  assert(not r.ignores("docs/a/b.html"))
+  assert(not r.ignores("main.bx"))
+}
+
+fn test_lines_that_match_nothing() {
+  for line in ["[a", "[[:alpha", "[a-", "[a-\\", "[a\\", "[[:nope:]]", "a\\", "/", "!"] {
+    let r = files.rules("{line}\n")
+    for path in ["a", "[a", "[a-", "z", "!", "a\\"] {
+      assert(not r.ignores(path), "{line} {path}")
+    }
+  }
+}
+
+fn test_why() {
+  let r = files.rules("*.log\r\n!keep.log\r\n")
+  match r.why("x/a.log") {
+    some(rule) -> {
+      assert_eq(rule.text, "*.log")
+      assert_eq(rule.line, 1)
+      assert(not rule.keeps)
+    }
+    none -> assert(false)
+  }
+  match r.why("keep.log") {
+    some(rule) -> {
+      assert_eq(rule.text, "!keep.log")
+      assert_eq(rule.line, 2)
+      assert(rule.keeps)
+    }
+    none -> assert(false)
+  }
+  match r.why("a") {
+    some(_) -> assert(false)
+    none -> {}
+  }
+}
+
+fn test_the_mark_that_some_editors_write_first() {
+  assert(files.rules("﻿a\n").ignores("a"))
+}
+
+fn test_long_paths_and_many_rules_are_quick() {
+  // A test may take 10 seconds, and these take a moment.
+  let long = "a/".repeat(200_000)
+  assert(not files.rules("x\n/a/b\n**/c/d\n").ignores("{long}y"))
+  assert(files.rules("a/a/a/a\n").ignores("{long}y"))
+  assert(files.rules("x\n**/b/y\n").ignores("{long}b/y"))
+  assert(not files.rules("{"a*".repeat(300)}b").ignores("a".repeat(10_000)))
+  var lines: List[String] = []
+  for i in 0..5_000 {
+    lines.push("*a{i}*b*")
+  }
+  assert(files.rules(lines.join("\n")).ignores("xa4999xb"))
+}
+
+// The same answers from the graph, for rules that would need too large a table.
+fn test_without_a_table() {
+  let r = rules.read("/x/*b\n/x/ab\n!/x/abb\n".to_bytes(), false, 0)
+  assert(r.ignores("x/ab/deep/file"))
+  assert(not r.ignores("x/abb/deep/file"))
+  assert(not r.ignores("x/a/deep/file"))
+  assert(r.ignores("x/b"))
+}
+
+fn test_a_line_that_is_not_text() {
+  let r = rules.read(helping.bytes([42, 0xFF, 10, 97]), false, 0)
+  assert_eq(r.list[0].text, "*�")
+  match r.decides(helping.bytes([98, 0xFF]), false) {
+    some(rule) -> assert_eq(rule.line, 1)
+    none -> assert(false)
+  }
+}

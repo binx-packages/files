@@ -1,0 +1,481 @@
+/*
+  types: which names the files of a language or a format have.
+
+  Written by tools/types/make.py from the list of ripgrep: don't change it by
+  hand. To add one, see CONTRIBUTING.md.
+*/
+
+enum FileType {
+  Ada = "ada"
+  Agda = "agda"
+  Aidl = "aidl"
+  Alire = "alire"
+  Amake = "amake"
+  Asciidoc = "asciidoc"
+  Asm = "asm"
+  Asp = "asp"
+  Ats = "ats"
+  Avro = "avro"
+  Awk = "awk"
+  Bat = "bat"
+  Batch = "batch"
+  Bazel = "bazel"
+  Binx = "binx"
+  Bitbake = "bitbake"
+  Blade = "blade"
+  Boxlang = "boxlang"
+  Brotli = "brotli"
+  Buildstream = "buildstream"
+  Bzip2 = "bzip2"
+  C = "c"
+  C3 = "c3"
+  Cabal = "cabal"
+  Candid = "candid"
+  Carp = "carp"
+  Cbor = "cbor"
+  Ceylon = "ceylon"
+  Cfml = "cfml"
+  Clojure = "clojure"
+  Cmake = "cmake"
+  Cmd = "cmd"
+  Cml = "cml"
+  Coffeescript = "coffeescript"
+  Config = "config"
+  Container = "container"
+  Coq = "coq"
+  Cpp = "cpp"
+  Creole = "creole"
+  Crystal = "crystal"
+  Cs = "cs"
+  Csharp = "csharp"
+  Cshtml = "cshtml"
+  Csproj = "csproj"
+  Css = "css"
+  Csv = "csv"
+  Cuda = "cuda"
+  Cython = "cython"
+  D = "d"
+  Dart = "dart"
+  Devicetree = "devicetree"
+  Dhall = "dhall"
+  Diff = "diff"
+  Dita = "dita"
+  Docker = "docker"
+  Dockercompose = "dockercompose"
+  Dts = "dts"
+  Dvc = "dvc"
+  Ebuild = "ebuild"
+  Edn = "edn"
+  Elisp = "elisp"
+  Elixir = "elixir"
+  Elm = "elm"
+  Erb = "erb"
+  Erlang = "erlang"
+  Fennel = "fennel"
+  Fidl = "fidl"
+  Fish = "fish"
+  Flatbuffers = "flatbuffers"
+  Fortran = "fortran"
+  Fsharp = "fsharp"
+  Fut = "fut"
+  Gap = "gap"
+  Gdscript = "gdscript"
+  Gleam = "gleam"
+  Gn = "gn"
+  Go = "go"
+  Gprbuild = "gprbuild"
+  Gradle = "gradle"
+  Graphql = "graphql"
+  Groovy = "groovy"
+  Gzip = "gzip"
+  H = "h"
+  Haml = "haml"
+  Hare = "hare"
+  Haskell = "haskell"
+  Hbs = "hbs"
+  Hs = "hs"
+  Html = "html"
+  Hurl = "hurl"
+  Hy = "hy"
+  Idris = "idris"
+  Janet = "janet"
+  Java = "java"
+  Jinja = "jinja"
+  Jl = "jl"
+  Js = "js"
+  Json = "json"
+  Jsonl = "jsonl"
+  Julia = "julia"
+  Jupyter = "jupyter"
+  K = "k"
+  Kconfig = "kconfig"
+  Kotlin = "kotlin"
+  Lean = "lean"
+  Less = "less"
+  License = "license"
+  Lilypond = "lilypond"
+  Lisp = "lisp"
+  Llvm = "llvm"
+  Lock = "lock"
+  Log = "log"
+  Lua = "lua"
+  Lz4 = "lz4"
+  Lzma = "lzma"
+  M4 = "m4"
+  Make = "make"
+  Mako = "mako"
+  Man = "man"
+  Markdown = "markdown"
+  Matlab = "matlab"
+  Md = "md"
+  Meson = "meson"
+  Minified = "minified"
+  Mint = "mint"
+  Mk = "mk"
+  Ml = "ml"
+  Mojo = "mojo"
+  Motoko = "motoko"
+  Msbuild = "msbuild"
+  Nim = "nim"
+  Ninja = "ninja"
+  Nix = "nix"
+  Objc = "objc"
+  Objcpp = "objcpp"
+  Ocaml = "ocaml"
+  Org = "org"
+  Pants = "pants"
+  Pascal = "pascal"
+  Pdf = "pdf"
+  Perl = "perl"
+  Php = "php"
+  Pkgbuild = "pkgbuild"
+  Po = "po"
+  Pod = "pod"
+  Postscript = "postscript"
+  Powershell = "powershell"
+  Prolog = "prolog"
+  Proto = "proto"
+  Protobuf = "protobuf"
+  Ps = "ps"
+  Puppet = "puppet"
+  Purs = "purs"
+  Pwsh = "pwsh"
+  Py = "py"
+  Python = "python"
+  Qmake = "qmake"
+  Qml = "qml"
+  Qrc = "qrc"
+  Qui = "qui"
+  R = "r"
+  Racket = "racket"
+  Raku = "raku"
+  Rdoc = "rdoc"
+  Readme = "readme"
+  Reasonml = "reasonml"
+  Red = "red"
+  Rego = "rego"
+  Rescript = "rescript"
+  Robot = "robot"
+  Rocq = "rocq"
+  Rst = "rst"
+  Ruby = "ruby"
+  Rust = "rust"
+  Sass = "sass"
+  Scala = "scala"
+  Scdoc = "scdoc"
+  Scheme = "scheme"
+  Seed7 = "seed7"
+  Sh = "sh"
+  Slim = "slim"
+  Smarty = "smarty"
+  Sml = "sml"
+  Solidity = "solidity"
+  Soy = "soy"
+  Spark = "spark"
+  Spec = "spec"
+  Sql = "sql"
+  Ssa = "ssa"
+  Stylus = "stylus"
+  Sv = "sv"
+  Svelte = "svelte"
+  Svg = "svg"
+  Swift = "swift"
+  Swig = "swig"
+  Systemd = "systemd"
+  Taskpaper = "taskpaper"
+  Tcl = "tcl"
+  Tex = "tex"
+  Texinfo = "texinfo"
+  Textile = "textile"
+  Tf = "tf"
+  Thrift = "thrift"
+  Toit = "toit"
+  Toml = "toml"
+  Ts = "ts"
+  Twig = "twig"
+  Txt = "txt"
+  Typescript = "typescript"
+  Typoscript = "typoscript"
+  Typst = "typst"
+  Usd = "usd"
+  V = "v"
+  Vala = "vala"
+  Vb = "vb"
+  Vcl = "vcl"
+  Verilog = "verilog"
+  Vhdl = "vhdl"
+  Vim = "vim"
+  Vimscript = "vimscript"
+  Vue = "vue"
+  Webidl = "webidl"
+  Wgsl = "wgsl"
+  Wiki = "wiki"
+  Xml = "xml"
+  Xz = "xz"
+  Yacc = "yacc"
+  Yaml = "yaml"
+  Yang = "yang"
+  Z = "z"
+  Zig = "zig"
+  Zsh = "zsh"
+  Zstd = "zstd"
+}
+
+// The patterns for the names of its files.
+fn names(type_: FileType) -> List[String] {
+  match type_ {
+    Ada -> ["*.adb", "*.ads"]
+    Agda -> ["*.agda", "*.lagda"]
+    Aidl -> ["*.aidl"]
+    Alire -> ["alire.toml"]
+    Amake -> ["*.mk", "*.bp"]
+    Asciidoc -> ["*.adoc", "*.asc", "*.asciidoc"]
+    Asm -> ["*.asm", "*.s", "*.S"]
+    Asp -> ["*.aspx", "*.aspx.cs", "*.aspx.vb", "*.ascx", "*.ascx.cs", "*.ascx.vb", "*.asp"]
+    Ats -> ["*.ats", "*.dats", "*.sats", "*.hats"]
+    Avro -> ["*.avdl", "*.avpr", "*.avsc"]
+    Awk -> ["*.awk"]
+    Bat -> ["*.bat"]
+    Batch -> ["*.bat"]
+    Bazel -> ["*.bazel", "*.bzl", "*.BUILD", "*.bazelrc", "BUILD", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod"]
+    Binx -> ["*.bx", "binx.json", "binx.lock"]
+    Bitbake -> ["*.bb", "*.bbappend", "*.bbclass", "*.conf", "*.inc"]
+    Blade -> ["*.blade.php"]
+    Boxlang -> ["*.bx", "*.bxm", "*.bxs"]
+    Brotli -> ["*.br"]
+    Buildstream -> ["*.bst"]
+    Bzip2 -> ["*.bz2", "*.tbz2"]
+    C -> ["*.[chH]", "*.[chH].in", "*.cats"]
+    C3 -> ["*.c3", "*.c3i", "*.c3t"]
+    Cabal -> ["*.cabal"]
+    Candid -> ["*.did"]
+    Carp -> ["*.carp"]
+    Cbor -> ["*.cbor"]
+    Ceylon -> ["*.ceylon"]
+    Cfml -> ["*.cfc", "*.cfm"]
+    Clojure -> ["*.clj", "*.cljc", "*.cljs", "*.cljx"]
+    Cmake -> ["*.cmake", "CMakeLists.txt"]
+    Cmd -> ["*.bat", "*.cmd"]
+    Cml -> ["*.cml"]
+    Coffeescript -> ["*.coffee"]
+    Config -> ["*.cfg", "*.conf", "*.config", "*.ini"]
+    Container -> ["*Containerfile*", "*Dockerfile*"]
+    Coq -> ["*.v"]
+    Cpp -> ["*.[ChH]", "*.cc", "*.[ch]pp", "*.[ch]xx", "*.hh", "*.inl", "*.[ChH].in", "*.cc.in", "*.[ch]pp.in", "*.[ch]xx.in", "*.hh.in"]
+    Creole -> ["*.creole"]
+    Crystal -> ["Projectfile", "*.cr", "*.ecr", "shard.yml"]
+    Cs -> ["*.cs"]
+    Csharp -> ["*.cs"]
+    Cshtml -> ["*.cshtml"]
+    Csproj -> ["*.csproj"]
+    Css -> ["*.css", "*.scss"]
+    Csv -> ["*.csv"]
+    Cuda -> ["*.cu", "*.cuh"]
+    Cython -> ["*.pyx", "*.pxi", "*.pxd"]
+    D -> ["*.d"]
+    Dart -> ["*.dart"]
+    Devicetree -> ["*.dts", "*.dtsi", "*.dtso"]
+    Dhall -> ["*.dhall"]
+    Diff -> ["*.patch", "*.diff"]
+    Dita -> ["*.dita", "*.ditamap", "*.ditaval"]
+    Docker -> ["*Dockerfile*"]
+    Dockercompose -> ["docker-compose.yml", "docker-compose.*.yml"]
+    Dts -> ["*.dts", "*.dtsi"]
+    Dvc -> ["Dvcfile", "*.dvc"]
+    Ebuild -> ["*.ebuild", "*.eclass"]
+    Edn -> ["*.edn"]
+    Elisp -> ["*.el"]
+    Elixir -> ["*.ex", "*.eex", "*.exs", "*.heex", "*.leex", "*.livemd"]
+    Elm -> ["*.elm"]
+    Erb -> ["*.erb"]
+    Erlang -> ["*.erl", "*.hrl"]
+    Fennel -> ["*.fnl"]
+    Fidl -> ["*.fidl"]
+    Fish -> ["*.fish"]
+    Flatbuffers -> ["*.fbs"]
+    Fortran -> ["*.f", "*.F", "*.f77", "*.F77", "*.pfo", "*.f90", "*.F90", "*.f95", "*.F95"]
+    Fsharp -> ["*.fs", "*.fsx", "*.fsi"]
+    Fut -> ["*.fut"]
+    Gap -> ["*.g", "*.gap", "*.gi", "*.gd", "*.tst"]
+    Gdscript -> ["*.gd"]
+    Gleam -> ["*.gleam"]
+    Gn -> ["*.gn", "*.gni"]
+    Go -> ["*.go"]
+    Gprbuild -> ["*.gpr"]
+    Gradle -> ["*.gradle", "*.gradle.kts", "gradle.properties", "gradle-wrapper.*", "gradlew", "gradlew.bat"]
+    Graphql -> ["*.graphql", "*.graphqls"]
+    Groovy -> ["*.groovy", "*.gradle"]
+    Gzip -> ["*.gz", "*.tgz"]
+    H -> ["*.h", "*.hh", "*.hpp"]
+    Haml -> ["*.haml"]
+    Hare -> ["*.ha"]
+    Haskell -> ["*.hs", "*.lhs", "*.cpphs", "*.c2hs", "*.hsc"]
+    Hbs -> ["*.hbs"]
+    Hs -> ["*.hs", "*.lhs"]
+    Html -> ["*.htm", "*.html", "*.ejs"]
+    Hurl -> ["*.hurl"]
+    Hy -> ["*.hy"]
+    Idris -> ["*.idr", "*.lidr"]
+    Janet -> ["*.janet"]
+    Java -> ["*.java", "*.jsp", "*.jspx", "*.properties"]
+    Jinja -> ["*.j2", "*.jinja", "*.jinja2"]
+    Jl -> ["*.jl"]
+    Js -> ["*.js", "*.jsx", "*.vue", "*.cjs", "*.mjs"]
+    Json -> ["*.json", "composer.lock", "*.sarif"]
+    Jsonl -> ["*.jsonl"]
+    Julia -> ["*.jl"]
+    Jupyter -> ["*.ipynb", "*.jpynb"]
+    K -> ["*.k"]
+    Kconfig -> ["Kconfig", "Kconfig.*"]
+    Kotlin -> ["*.kt", "*.kts"]
+    Lean -> ["*.lean"]
+    Less -> ["*.less"]
+    License -> ["COPYING", "COPYING[.-]*", "COPYRIGHT", "COPYRIGHT[.-]*", "EULA", "EULA[.-]*", "licen[cs]e", "licen[cs]e.*", "LICEN[CS]E", "LICEN[CS]E[.-]*", "*[.-]LICEN[CS]E*", "NOTICE", "NOTICE[.-]*", "PATENTS", "PATENTS[.-]*", "UNLICEN[CS]E", "UNLICEN[CS]E[.-]*", "agpl[.-]*", "gpl[.-]*", "lgpl[.-]*", "AGPL-*[0-9]*", "APACHE-*[0-9]*", "BSD-*[0-9]*", "CC-BY-*", "GFDL-*[0-9]*", "GNU-*[0-9]*", "GPL-*[0-9]*", "LGPL-*[0-9]*", "MIT-*[0-9]*", "MPL-*[0-9]*", "OFL-*[0-9]*"]
+    Lilypond -> ["*.ly", "*.ily"]
+    Lisp -> ["*.el", "*.jl", "*.lisp", "*.lsp"]
+    Llvm -> ["*.ll"]
+    Lock -> [".terraform.lock.hcl", "*.lock", "gradle.lockfile", "package-lock.json", "pnpm-lock.yaml", "pylock*.toml"]
+    Log -> ["*.log"]
+    Lua -> ["*.lua"]
+    Lz4 -> ["*.lz4"]
+    Lzma -> ["*.lzma"]
+    M4 -> ["*.ac", "*.m4"]
+    Make -> ["[Gg][Nn][Uu]makefile", "[Mm]akefile", "[Gg][Nn][Uu]makefile.am", "[Mm]akefile.am", "[Gg][Nn][Uu]makefile.in", "[Mm]akefile.in", "Makefile.*", "*.mk", "*.mak"]
+    Mako -> ["*.mako", "*.mao"]
+    Man -> ["*.[0-9lnpx]", "*.[0-9][cEFMmpSx]"]
+    Markdown -> ["*.markdown", "*.md", "*.mdown", "*.mdwn", "*.mkd", "*.mkdn", "*.mdx"]
+    Matlab -> ["*.m"]
+    Md -> ["*.markdown", "*.md", "*.mdown", "*.mdwn", "*.mkd", "*.mkdn", "*.mdx"]
+    Meson -> ["meson.build", "meson_options.txt", "meson.options"]
+    Minified -> ["*.min.html", "*.min.css", "*.min.js"]
+    Mint -> ["*.mint"]
+    Mk -> ["mkfile"]
+    Ml -> ["*.ml"]
+    Mojo -> ["*.mojo"]
+    Motoko -> ["*.mo"]
+    Msbuild -> ["*.csproj", "*.fsproj", "*.vcxproj", "*.proj", "*.props", "*.targets", "*.sln", "*.slnf", "*.slnx"]
+    Nim -> ["*.nim", "*.nimf", "*.nimble", "*.nims"]
+    Ninja -> ["*.ninja"]
+    Nix -> ["*.nix"]
+    Objc -> ["*.h", "*.m"]
+    Objcpp -> ["*.h", "*.mm"]
+    Ocaml -> ["*.ml", "*.mli", "*.mll", "*.mly"]
+    Org -> ["*.org", "*.org_archive"]
+    Pants -> ["BUILD"]
+    Pascal -> ["*.pas", "*.dpr", "*.lpr", "*.pp", "*.inc"]
+    Pdf -> ["*.pdf"]
+    Perl -> ["*.perl", "*.pl", "*.PL", "*.plh", "*.plx", "*.pm", "*.t"]
+    Php -> ["*.php", "*.php3", "*.php4", "*.php5", "*.php7", "*.php8", "*.pht", "*.phtml"]
+    Pkgbuild -> ["PKGBUILD"]
+    Po -> ["*.po"]
+    Pod -> ["*.pod"]
+    Postscript -> ["*.eps", "*.ps"]
+    Powershell -> ["*.cdxml", "*.ps1", "*.ps1xml", "*.psc1", "*.psd1", "*.psm1", "*.psr", "*.psrc", "*.pssc", "*.psxml"]
+    Prolog -> ["*.pl", "*.pro", "*.prolog", "*.P"]
+    Proto -> ["*.proto"]
+    Protobuf -> ["*.proto"]
+    Ps -> ["*.cdxml", "*.ps1", "*.ps1xml", "*.psc1", "*.psd1", "*.psm1", "*.psr", "*.psrc", "*.pssc", "*.psxml"]
+    Puppet -> ["*.epp", "*.erb", "*.pp", "*.rb"]
+    Purs -> ["*.purs"]
+    Pwsh -> ["*.cdxml", "*.ps1", "*.ps1xml", "*.psc1", "*.psd1", "*.psm1", "*.psr", "*.psrc", "*.pssc", "*.psxml"]
+    Py -> ["*.py", "*.pyi"]
+    Python -> ["*.py", "*.pyi"]
+    Qmake -> ["*.pro", "*.pri", "*.prf"]
+    Qml -> ["*.qml"]
+    Qrc -> ["*.qrc"]
+    Qui -> ["*.ui"]
+    R -> ["*.R", "*.r", "*.Rmd", "*.rmd", "*.Rnw", "*.rnw"]
+    Racket -> ["*.rkt"]
+    Raku -> ["*.raku", "*.rakumod", "*.rakudoc", "*.rakutest", "*.p6", "*.pl6", "*.pm6"]
+    Rdoc -> ["*.rdoc"]
+    Readme -> ["README*", "*README"]
+    Reasonml -> ["*.re", "*.rei"]
+    Red -> ["*.r", "*.red", "*.reds"]
+    Rego -> ["*.rego"]
+    Rescript -> ["*.res", "*.resi"]
+    Robot -> ["*.robot"]
+    Rocq -> ["*.v"]
+    Rst -> ["*.rst"]
+    Ruby -> ["config.ru", "Gemfile", ".irbrc", "Rakefile", "*.gemspec", "*.rb", "*.rbw", "*.rake"]
+    Rust -> ["*.rs"]
+    Sass -> ["*.sass", "*.scss"]
+    Scala -> ["*.scala", "*.sbt"]
+    Scdoc -> ["*.scd", "*.scdoc"]
+    Scheme -> ["*.sc", "*.scm", "*.ss", "*.sld"]
+    Seed7 -> ["*.sd7", "*.s7i"]
+    Sh -> [".env", ".login", ".logout", ".profile", "profile", ".bash_login", "bash_login", ".bash_logout", "bash_logout", ".bash_profile", "bash_profile", ".bashrc", "bashrc", "*.bashrc", ".cshrc", "*.cshrc", ".kshrc", "*.kshrc", ".tcshrc", ".zshenv", "zshenv", ".zlogin", "zlogin", ".zlogout", "zlogout", ".zprofile", "zprofile", ".zshrc", "zshrc", "*.bash", "*.csh", "*.env", "*.ksh", "*.sh", "*.tcsh", "*.zsh"]
+    Slim -> ["*.skim", "*.slim", "*.slime"]
+    Smarty -> ["*.tpl"]
+    Sml -> ["*.sml", "*.sig"]
+    Solidity -> ["*.sol"]
+    Soy -> ["*.soy"]
+    Spark -> ["*.spark"]
+    Spec -> ["*.spec"]
+    Sql -> ["*.sql", "*.psql"]
+    Ssa -> ["*.ssa"]
+    Stylus -> ["*.styl"]
+    Sv -> ["*.v", "*.vg", "*.sv", "*.svh", "*.h"]
+    Svelte -> ["*.svelte", "*.svelte.ts"]
+    Svg -> ["*.svg"]
+    Swift -> ["*.swift"]
+    Swig -> ["*.def", "*.i"]
+    Systemd -> ["*.automount", "*.conf", "*.device", "*.link", "*.mount", "*.path", "*.scope", "*.service", "*.slice", "*.socket", "*.swap", "*.target", "*.timer"]
+    Taskpaper -> ["*.taskpaper"]
+    Tcl -> ["*.tcl"]
+    Tex -> ["*.tex", "*.ltx", "*.cls", "*.sty", "*.bib", "*.dtx", "*.ins"]
+    Texinfo -> ["*.texi"]
+    Textile -> ["*.textile"]
+    Tf -> ["*.tf", "*.tf.json", "*.tfvars", "*.tfvars.json", "*.terraformrc", "terraform.rc", "*.tfrc", "*.terraform.lock.hcl"]
+    Thrift -> ["*.thrift"]
+    Toit -> ["*.toit"]
+    Toml -> ["*.toml", "Cargo.lock"]
+    Ts -> ["*.ts", "*.tsx", "*.cts", "*.mts"]
+    Twig -> ["*.twig"]
+    Txt -> ["*.txt"]
+    Typescript -> ["*.ts", "*.tsx", "*.cts", "*.mts"]
+    Typoscript -> ["*.typoscript", "*.ts"]
+    Typst -> ["*.typ"]
+    Usd -> ["*.usd", "*.usda", "*.usdc"]
+    V -> ["*.v", "*.vsh"]
+    Vala -> ["*.vala"]
+    Vb -> ["*.vb"]
+    Vcl -> ["*.vcl"]
+    Verilog -> ["*.v", "*.vh", "*.sv", "*.svh"]
+    Vhdl -> ["*.vhd", "*.vhdl"]
+    Vim -> ["*.vim", ".vimrc", ".gvimrc", "vimrc", "gvimrc", "_vimrc", "_gvimrc"]
+    Vimscript -> ["*.vim", ".vimrc", ".gvimrc", "vimrc", "gvimrc", "_vimrc", "_gvimrc"]
+    Vue -> ["*.vue"]
+    Webidl -> ["*.idl", "*.webidl", "*.widl"]
+    Wgsl -> ["*.wgsl"]
+    Wiki -> ["*.mediawiki", "*.wiki"]
+    Xml -> ["*.xml", "*.xml.dist", "*.dtd", "*.xsl", "*.xslt", "*.xsd", "*.xjb", "*.rng", "*.sch", "*.xhtml"]
+    Xz -> ["*.xz", "*.txz"]
+    Yacc -> ["*.y"]
+    Yaml -> ["*.yaml", "*.yml"]
+    Yang -> ["*.yang"]
+    Z -> ["*.Z"]
+    Zig -> ["*.zig"]
+    Zsh -> [".zshenv", "zshenv", ".zlogin", "zlogin", ".zlogout", "zlogout", ".zprofile", "zprofile", ".zshrc", "zshrc", "*.zsh"]
+    Zstd -> ["*.zst", "*.zstd"]
+  }
+}

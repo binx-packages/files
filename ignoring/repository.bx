@@ -1,0 +1,144 @@
+/*
+  repository: which ignore files of git count for a folder.
+
+  Those of the folders above it, up to the one with `.git` in it; that one's
+  .git/info/exclude; and core.ignorecase of its settings.
+*/
+
+import ignoring.levels.{Level}
+import ignoring.rules.{Rules}
+import paths.paths
+import places.disk
+
+// The most memory for the table of one ignore file, in numbers of 8 bytes. A
+// longer file has several.
+let TABLE = 65_536
+
+type Repository {
+  found: Bool = false
+  any_case: Bool = false
+  above: List[Level] = [] // the top folder's rules first
+  lead: Bytes             // from the top folder to the one that was asked for
+  problems: List[Error] = []
+
+  // The rules of a file, for what is in the first `from` bytes of a path.
+  var fn add(self, file: Bytes, from: Int, largest: Int) {
+    match rules_in(file, self.any_case, largest) {
+      ok(found) -> match found {
+        some(r) -> self.above.push(Level(file, from, r))
+        none -> {}
+      }
+      err(e) -> self.problems.push(e)
+    }
+  }
+}
+
+// The same repository, with what somebody ignores in all of theirs: the weakest
+// rules, so before the others. `home` is their folder; "" for nobody's.
+fn with_home(repo: Repository, home: String, largest: Int) -> Repository {
+  if home == "" {
+    return repo
+  }
+  var out = Repository(repo.found, repo.any_case, [], repo.lead, repo.problems)
+  out.add(global_ignore(home).to_bytes(), 0, largest)
+  for level in repo.above {
+    out.above.push(level)
+  }
+  out
+}
+
+// The rules in this file, or none when there is no such file. Git doesn't follow
+// a link here. A file that is too large fails.
+fn rules_in(path: Bytes, any_case: Bool, largest: Int) -> Rules?! {
+  let info = disk.info(path, false) catch NotFound {
+    return none
+  }
+  if info.kind != disk.File {
+    return none
+  }
+  if info.size > largest {
+    return Invalid("\"{paths.shown(path)}\" has {info.size} bytes: files with rules can have {largest}")
+  }
+  rules.read(disk.read_all(path), any_case, TABLE)
+}
+
+private fn plus(folder: Bytes, name: String) -> Bytes {
+  folder + (folder.len() > 0 and folder.byte(folder.len() - 1) == 47 ? name : "/{name}").to_bytes()
+}
+
+fn is_there(path: Bytes) -> Bool {
+  match disk.info(path, false) {
+    ok(_) -> true
+    err(_) -> false
+  }
+}
+
+// What git's settings say in [section] key. The last one counts.
+fn setting(text: String, section: String, key: String) -> String {
+  var inside = false
+  var out = ""
+  for raw in text.split("\n") {
+    let line = raw.trim()
+    if line.starts_with("[") {
+      inside = line.lower() == "[{section}]"
+      continue
+    }
+    let at = line.find("=") ?? -1
+    if inside and at > 0 and line.slice(0, at).trim().lower() == key {
+      out = unquoted(line.slice(at + 1, line.len()).trim())
+    }
+  }
+  out
+}
+
+private fn unquoted(text: String) -> String {
+  text.len() > 1 and text.starts_with("\"") and text.ends_with("\"") ? text.slice(1, text.len() - 1) : text
+}
+
+private fn text_of(path: Bytes) -> String {
+  match disk.read(path, 0, 1_048_576) {
+    ok(data) -> data.to_string() ?? ""
+    err(_) -> ""
+  }
+}
+
+// The repository that a folder is in, if any.
+fn of(folder: Bytes, largest: Int) -> Repository! {
+  let real = disk.real(folder)
+  var top = real
+  while not is_there(plus(top, ".git")) {
+    let at = rules.name_at(top)
+    if at <= 1 and top.len() <= 1 {
+      return Repository(lead: "".to_bytes())
+    }
+    top = top.slice(0, at > 1 ? at - 1 : 1)
+  }
+
+  let settings = text_of(plus(top, ".git/config"))
+  let any_case = setting(settings, "core", "ignorecase").lower() == "true"
+  let start = top.len() == 1 ? 1 : top.len() + 1
+  let lead = real.len() > top.len() ? real.slice(start, real.len()) + "/".to_bytes() : "".to_bytes()
+
+  // The weakest first: levels are asked from the end.
+  var out = Repository(true, any_case, [], lead)
+  out.add(plus(top, ".git/info/exclude"), 0, largest)
+  for i in 0..lead.len() {
+    if i == 0 or lead.byte(i - 1) == 47 {
+      out.add(plus(top, "").slice(0, start) + lead.slice(0, i) + ".gitignore".to_bytes(), i, largest)
+    }
+  }
+  out
+}
+
+// The file with rules for all of somebody's repositories: what their settings
+// say, or else ~/.config/git/ignore. `home` is their folder, as in HOME.
+fn global_ignore(home: String) -> String {
+  var out = ""
+  for file in ["{home}/.config/git/config", "{home}/.gitconfig"] {
+    out = setting(text_of(file.to_bytes()), "core", "excludesfile") ?: out
+  }
+  if out == "" {
+    return "{home}/.config/git/ignore"
+  }
+  out.starts_with("~/") ? "{home}{out.slice(1, out.len())}" : out
+}

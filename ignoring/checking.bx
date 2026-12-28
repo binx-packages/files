@@ -1,0 +1,101 @@
+/*
+  checking: whether git ignores a path, asked one at a time. A search
+  (finding/) goes through a whole tree and does this by itself.
+*/
+
+import ignoring.levels.{Level}
+import ignoring.repository.{Repository}
+import ignoring.rules
+import paths.paths
+import places.disk
+
+// Why a path is ignored or kept.
+type Reason {
+  file: String // where the rule is written: "logs/.gitignore"
+  line: Int    // from 1
+  rule: String // as it's written: "*.log"
+  keeps: Bool  // it starts with `!`: the path isn't ignored
+}
+
+type GitIgnore {
+  folder: Bytes // with a `/` at the end
+  repo: Repository
+  largest: Int
+
+  // Whether git ignores this path, seen from the folder: "logs/app.log". It
+  // doesn't have to be there. One that is a folder on the disk counts as one,
+  // and so does a path with a `/` at the end.
+  fn ignores(self, path: String) -> Bool! {
+    match self.why(path)? {
+      some(reason) -> not reason.keeps
+      none -> false
+    }
+  }
+
+  // The rule that decides, or none when no rule is about this path.
+  fn why(self, path: String) -> Reason?! {
+    let clean = path.ends_with("/") ? path.slice(0, path.len() - 1) : path
+    for part in clean.split("/") {
+      if part == "" or part == "." or part == ".." {
+        return Invalid("\"{path}\" has to be a path inside the folder, without `.`, `..` or an empty part")
+      }
+    }
+    let whole = self.repo.lead + clean.to_bytes()
+    let lead = self.repo.lead.len()
+    var levels_ = self.repo.above
+    var reason: Reason? = none
+    for i in lead..whole.len() + 1 {
+      if i < whole.len() and whole.byte(i) != 47 {
+        continue
+      }
+      let here = whole.slice(0, i)
+      let on_disk = self.folder + whole.slice(lead, i)
+      let folder = i < whole.len() or path.ends_with("/") or is_folder(on_disk)
+      reason = none
+      match levels.verdict(levels_, here, rules.name_at(here), folder) {
+        some(v) -> {
+          reason = Reason(paths.shown(v.file), v.rule.line, v.rule.text, v.rule.keeps)
+          if not v.rule.keeps {
+            return reason
+          }
+        }
+        none -> {}
+      }
+      if i < whole.len() {
+        // A repository inside this one has nothing to do with the rules outside.
+        if repository.is_there(on_disk + "/.git".to_bytes()) {
+          levels_ = []
+          let own = on_disk + "/.git/info/exclude".to_bytes()
+          match repository.rules_in(own, self.repo.any_case, self.largest)? {
+            some(r) -> levels_.push(Level(own, i + 1, r))
+            none -> {}
+          }
+        }
+        match repository.rules_in(on_disk + "/.gitignore".to_bytes(), self.repo.any_case, self.largest)? {
+          some(r) -> levels_.push(Level(on_disk + "/.gitignore".to_bytes(), i + 1, r))
+          none -> {}
+        }
+      }
+    }
+    reason
+  }
+}
+
+private fn is_folder(path: Bytes) -> Bool {
+  match disk.info(path, false) {
+    ok(info) -> info.kind == disk.Folder
+    err(_) -> false
+  }
+}
+
+// `home`: whose own rules for all repositories count too; "" for nobody's.
+fn of(folder: String, home: String, largest: Int) -> GitIgnore! {
+  let raw = folder.to_bytes()
+  var repo = repository.with_home(repository.of(raw, largest)?, home, largest)
+  let start = raw.byte(raw.len() - 1) == 47 ? raw : raw + "/".to_bytes()
+  repo.add(start + ".gitignore".to_bytes(), repo.lead.len(), largest)
+  if repo.problems.len() > 0 {
+    return repo.problems[0]
+  }
+  GitIgnore(start, repo, largest)
+}

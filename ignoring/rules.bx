@@ -1,0 +1,146 @@
+/*
+  rules: a whole .gitignore, or any file written the same way.
+
+    let r = rules.read("*.log\n!keep.log\n/build/")
+    r.ignores("a/b.log")        // true
+    r.ignores("build/x/y")      // true: it's in a folder that is ignored
+
+  Of all the lines that match a path, the last one decides. The lines without a
+  `/` look at the name alone, the others at the whole path: each kind is one
+  table or a few (patterns/machine.bx), so a path is read twice at most, however
+  many lines there are.
+*/
+
+import ignoring.line.{Rule}
+import patterns.machine.{Machine}
+import patterns.reading.{Line, Matching, machines}
+
+type Rules {
+  list: List[Rule]
+  names: List[Machine]
+  paths: List[Machine]
+
+  // Whether this path is ignored, itself or with a folder above it. Paths start
+  // where the rules are: "src/main.bx". A folder ends with a `/`: "build/".
+  fn ignores(self, path: String) -> Bool {
+    match self.why(path) {
+      some(rule) -> not rule.keeps
+      none -> false
+    }
+  }
+
+  // The rule that decides for this path; one that starts with `!` when it's kept
+  // because of it. None when no rule is about it.
+  fn why(self, path: String) -> Rule? {
+    let bytes = path.to_bytes()
+    let folder = path.ends_with("/")
+    let end = folder ? bytes.len() - 1 : bytes.len()
+    let whole = bytes.slice(0, end)
+
+    // What is in an ignored folder can't come back: git doesn't look inside. The
+    // paths are asked once about all the folders, and not again from the start
+    // for each, or a long path would take a time that grows with its square.
+    var found: List[List[Int]] = []
+    for m in self.paths {
+      found.push(m.folders(whole))
+    }
+    var start = 0
+    var count = 0
+    for i in 0..end {
+      if bytes.byte(i) != 47 {
+        continue
+      }
+      var n = 0
+      let name = bytes.slice(start, i)
+      for m in self.names {
+        let last = m.last(name, 0, true)
+        n = last > n ? last : n
+      }
+      for list in found {
+        let last = count < list.len() ? list[count] : 0
+        n = last > n ? last : n
+      }
+      if n > 0 and not self.list[n - 1].keeps {
+        return self.list[n - 1]
+      }
+      start = i + 1
+      count += 1
+    }
+    self.decides(whole, folder)
+  }
+
+  // The rule for this very path, without looking at the folders above it.
+  fn decides(self, path: Bytes, folder: Bool) -> Rule? {
+    let n = self.last(path, 0, name_at(path), folder)
+    if n == 0 {
+      return none
+    }
+    self.list[n - 1]
+  }
+
+  // The last rule that matches, from 1; 0 for none. The folder of the rules ends
+  // at `from` in the path, and the name starts at `name`.
+  fn last(self, path: Bytes, from: Int, name: Int, folder: Bool) -> Int {
+    var out = 0
+    for m in self.names {
+      let n = m.last(path, name, folder)
+      if n > out {
+        out = n
+      }
+    }
+    for m in self.paths {
+      let n = m.last(path, from, folder)
+      if n > out {
+        out = n
+      }
+    }
+    out
+  }
+}
+
+fn name_at(path: Bytes) -> Int {
+  var i = path.len()
+  while i > 0 and path.byte(i - 1) != 47 {
+    i -= 1
+  }
+  i
+}
+
+// The rules of a text. `any_case`: a to z also match A to Z, as git does on
+// Windows and macOS (core.ignorecase).
+fn read(text: Bytes, any_case: Bool, table: Int) -> Rules {
+  var list: List[Rule] = []
+  var names: List[Line] = []
+  var paths: List[Line] = []
+  let how = Matching(any_case: any_case)
+
+  // Some editors put these three bytes before the text.
+  var at = text.len() >= 3 and text.byte(0) == 0xEF and text.byte(1) == 0xBB and text.byte(2) == 0xBF ? 3 : 0
+  var number = 0
+  while at < text.len() {
+    var end = at
+    while end < text.len() and text.byte(end) != 10 {
+      end += 1
+    }
+    let to = end > at and text.byte(end - 1) == 13 ? end - 1 : end
+    number += 1
+    match line.rule(text.slice(at, to), number, any_case) {
+      some(rule) -> {
+        if not rule.never {
+          let l = Line(list.len(), rule.parts, how, rule.folder_only, true)
+          if rule.by_name {
+            names.push(l)
+          } else {
+            paths.push(l)
+          }
+        }
+        var kept = rule
+        kept.parts = []
+        list.push(kept)
+      }
+      none -> {}
+    }
+    at = end + 1
+  }
+  Rules(list, machines(names, table), machines(paths, table))
+}

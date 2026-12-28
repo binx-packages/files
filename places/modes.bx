@@ -1,0 +1,55 @@
+/*
+  modes: permissions as text, since BinX has no numbers in base 8.
+
+    "644", "0644" and "rw-r--r--" are the same.
+*/
+
+let OWNER_ONLY = 384 // 600: a file that is being written
+let ANYBODY = 438    // 666: the system takes away what the user's umask says
+let FOLDER = 511     // 777, the same for a folder
+let OWN_FOLDER = 448 // 700
+
+fn read(text: String) -> Int! {
+  if text.len() == 9 {
+    var out = 0
+    for i in 0..9 {
+      let c = text.byte(i)
+      if c != 45 and c != "rwxrwxrwx".byte(i) {
+        return wrong(text)
+      }
+      out = out << 1 | (c == 45 ? 0 : 1)
+    }
+    return out
+  }
+  if text.len() < 3 or text.len() > 4 {
+    return wrong(text)
+  }
+  var out = 0
+  for i in 0..text.len() {
+    let digit = text.byte(i) - 48
+    if digit < 0 or digit > 7 {
+      return wrong(text)
+    }
+    out = out << 3 | digit
+  }
+  out
+}
+
+private fn wrong(text: String) -> Int! {
+  Invalid("\"{text}\" isn't a permission: write \"644\" or \"rw-r--r--\"")
+}
+
+// "rw-r--r--"
+fn letters(mode: Int) -> String {
+  var out: List[String] = []
+  for i in 0..9 {
+    out.push(mode >> (8 - i) & 1 == 1 ? "rwxrwxrwx".slice(i, i + 1) : "-")
+  }
+  out.join("")
+}
+
+// "644", or "4755" when there is a fourth digit.
+fn digits(mode: Int) -> String {
+  let last = "{mode >> 6 & 7}{mode >> 3 & 7}{mode & 7}"
+  mode >> 9 & 7 == 0 ? last : "{mode >> 9 & 7}{last}"
+}

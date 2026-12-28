@@ -1,0 +1,66 @@
+/*
+  helping: what several tests use.
+*/
+
+import files
+import fs
+
+// A folder for the test with these things in it: "a/b/" a folder, "a.txt" an
+// empty file, "a.txt=text" one with something in it, "a->b" a link to b.
+fn tree(what: List[String]) -> String! {
+  // `temp_dir` is the same one for the whole test.
+  let all = files.real_path(fs.temp_dir()?)?
+  let top = "{all}/{fs.list(all).len()}"
+  fs.make_dir(top)
+  add(top, what)
+  top
+}
+
+fn add(top: String, what: List[String]) -> ! {
+  for one in what {
+    let link = one.find("->") ?? -1
+    let text = one.find("=") ?? -1
+    if link > 0 {
+      above(top, one)
+      files.link(one.slice(link + 2, one.len()), "{top}/{one.slice(0, link)}")
+    } else if one.ends_with("/") {
+      fs.make_dir("{top}/{one}")
+    } else {
+      above(top, one)
+      let name = text > 0 ? one.slice(0, text) : one
+      fs.write("{top}/{name}", text > 0 ? one.slice(text + 1, one.len()) : "")
+    }
+  }
+}
+
+private fn above(top: String, one: String) -> ! {
+  let name = one.split("=")[0].split("->")[0]
+  fs.make_dir("{top}/{files.folder(name)}")
+}
+
+// The paths inside the folder.
+fn inside(list: List[files.Entry]) -> List[String] {
+  var out: List[String] = []
+  for e in list {
+    out.push(e.relative())
+  }
+  out
+}
+
+// What went wrong: "" when nothing did.
+fn why[T](result: T!) -> String {
+  match result {
+    ok(_) -> ""
+    err(e) -> e.message
+  }
+}
+
+// Whether it failed because of that.
+fn is_about[T](result: T!, text: String) -> Bool {
+  why(result).contains(text)
+}
+
+// Bytes that aren't text.
+fn bytes(list: List[Int]) -> Bytes {
+  Bytes.from_list(list) ?? panic("not bytes")
+}

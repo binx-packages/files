@@ -1,0 +1,315 @@
+/*
+  Searches: what they find, in which order, and where they go.
+*/
+
+import files
+import finding.types
+import fs
+import helping
+import shared
+import time
+
+fn shop() -> String! {
+  helping.tree(
+    [
+      "app/main.bx=fn main()",
+      "app/Models/Order.bx=type Order",
+      "app/Models/order10.bx=order ten",
+      "app/Models/order9.bx=nine",
+      "public/logo.png=12345678",
+      "public/build/app.js=js",
+      "vendor/lib/lib.bx=lib",
+      ".env=SECRET",
+      ".github/ci.yml=ci",
+      "README.md=# Laval",
+      "empty/"
+    ]
+  )
+}
+
+fn test_everything() -> ! {
+  let d = shop()
+  assert_eq(
+    helping.inside(files.find(d).all()),
+    [
+      "README.md", "app", "app/Models", "app/Models/Order.bx", "app/Models/order10.bx", "app/Models/order9.bx",
+      "app/main.bx", "empty", "public", "public/build", "public/build/app.js", "public/logo.png", "vendor",
+      "vendor/lib", "vendor/lib/lib.bx"
+    ]
+  )
+  assert_eq(files.find(d).hidden().count(), 18)
+  assert_eq(files.find(d).paths()[0], "{d}/README.md")
+  assert_eq(files.find("{d}/").paths()[0], "{d}/README.md")
+}
+
+fn test_an_entry_says_what_it_is() -> ! {
+  let d = shop()
+  let e = files.find(d).name("Order.bx").first()? ?? panic("not found")
+  assert_eq(e.name(), "Order.bx")
+  assert_eq(e.extension(), "bx")
+  assert_eq(e.relative(), "app/Models/Order.bx")
+  assert_eq(e.folder(), "{d}/app/Models")
+  assert_eq(e.depth, 3)
+  assert_eq(e.size(), 10)
+  assert_eq(e.read(), "type Order")
+  assert_eq(e.read_bytes().len(), 10)
+  assert(e.contains("Order"))
+  assert(not e.contains("Invoice"))
+  assert(e.is_file() and not e.is_folder())
+  assert(time.now().unix() - e.info().changed().unix() < 1_000)
+}
+
+fn test_what() -> ! {
+  let d = shop()
+  let f = files.find(d)
+  assert_eq(f.files().count(), 8)
+  assert_eq(f.folders().count(), 7)
+  assert_eq(helping.inside(f.name("*.png").name("*.js").all()), ["public/build/app.js", "public/logo.png"])
+  assert_eq(helping.inside(f.name("*.bx").not_name("order*").all()), [
+    "app/Models/Order.bx",
+    "app/main.bx",
+    "vendor/lib/lib.bx"
+  ])
+  assert_eq(f.name("ORDER*").any_case().count(), 3)
+  assert_eq(helping.inside(f.path("app/*.bx").all()), ["app/main.bx"])
+  assert_eq(helping.inside(f.files().path("app/**").not_path("app/Models/**").all()), ["app/main.bx"])
+  assert_eq(f.type("binx").count(), 5)
+  assert_eq(f.files().not_type("binx").count(), 3)
+  assert_eq(helping.inside(f.type("markdown").all()), ["README.md"])
+}
+
+fn test_size_date_and_contents() -> ! {
+  let d = shop()
+  let f = files.find(d)
+  assert_eq(helping.inside(f.at_least(10).all()), ["app/Models/Order.bx"])
+  assert_eq(helping.inside(f.at_most(2).all()), ["public/build/app.js"])
+  assert_eq(helping.inside(f.contains("order").all()), ["app/Models/order10.bx"])
+  assert_eq(f.files().not_contains("e").count(), 5)
+  let now = time.now()
+  files.set_changed("{d}/README.md", now.add_days(-30))
+  assert_eq(helping.inside(f.changed_before(now.add_days(-7)).all()), ["README.md"])
+  assert_eq(f.files().changed_after(now.add_days(-7)).count(), 7)
+  assert_eq(helping.inside(f.filter(fn(e) => e.depth == 1 and e.is_file()).all()), ["README.md"])
+}
+
+fn test_where() -> ! {
+  let d = shop()
+  let f = files.find(d)
+  assert_eq(helping.inside(f.files().exclude("vendor").exclude("public/build").exclude("/app/").all()), [
+    "README.md",
+    "public/logo.png"
+  ])
+  assert_eq(f.exclude("*e*").folders().count(), 3)
+  assert_eq(f.max_depth(1).count(), 5)
+  assert_eq(f.min_depth(3).count(), 5)
+  assert_eq(f.skip(fn(e) => e.name() == "app").files().count(), 4)
+  assert_eq(f.same_disk().count(), 15)
+  assert_eq(f.with_start().take(1).paths(), [d])
+  assert_eq(helping.inside(files.find("{d}/public").contents_first().with_start().all()), [
+    "build/app.js",
+    "build",
+    "logo.png",
+    ""
+  ])
+  assert_eq(files.find_in(["{d}/app", "{d}/public"]).files().count(), 6)
+  assert_eq(files.find("{d}/README.md").paths(), ["{d}/README.md"])
+  assert_eq(files.find("{d}/README.md").name("*.bx").count(), 0)
+}
+
+fn test_order() -> ! {
+  let d = shop()
+  let models = files.find("{d}/app/Models")
+  assert_eq(helping.inside(models.sort("natural").all()), ["Order.bx", "order9.bx", "order10.bx"])
+  assert_eq(helping.inside(models.reversed().all()), ["order9.bx", "order10.bx", "Order.bx"])
+  assert_eq(helping.inside(models.sort("size").all()), ["order9.bx", "order10.bx", "Order.bx"])
+  assert_eq(models.sort("unsorted").count(), 3)
+  let f = files.find(d).files()
+  assert_eq(helping.inside(f.sort("size").reversed().take(2).all()), ["app/Models/Order.bx", "app/main.bx"])
+  assert_eq(helping.inside(f.sort("extension").take(1).all()), ["app/Models/Order.bx"])
+  files.set_changed("{d}/public/logo.png", time.now().add_days(-3))
+  assert_eq(helping.inside(f.sort("changed").take(1).all()), ["public/logo.png"])
+  assert_eq(helping.inside(f.sort_with(fn(a, b) => a.name().len() > b.name().len()).take(2).all()), [
+    "app/Models/order10.bx",
+    "README.md"
+  ])
+}
+
+fn test_numbers_in_names() -> ! {
+  let names = ["a1", "a01", "a2", "a9b", "A10", "a10b", "a12", "b", "B", "bb", "c1x", "c1y"]
+  let d = helping.tree([])
+  for name in names {
+    fs.make_dir("{d}/{name}{name == name.lower() ? "" : "-large"}")
+  }
+  assert_eq(helping.inside(files.find(d).sort("natural").all()), [
+    "a01",
+    "a1",
+    "a2",
+    "a9b",
+    "A10-large",
+    "a10b",
+    "a12",
+    "b",
+    "B-large",
+    "bb",
+    "c1x",
+    "c1y"
+  ])
+}
+
+fn test_types() -> ! {
+  for t in files.FileType.all() {
+    let one = types.names(t)
+    assert(one.len() > 0)
+    assert(helping.why(files.patterns(one)) == "", "{t}")
+  }
+}
+
+fn test_other_disks() -> ! {
+  // /dev is on a disk of its own, on macOS and on Linux.
+  let f = files.find("/").max_depth(2).skip_problems().path("dev/null")
+  assert_eq(f.count(), 1)
+  assert_eq(f.same_disk().count(), 0)
+}
+
+fn test_how() -> ! {
+  let d = shop()
+  assert_eq(files.find(d).take(0).count(), 0)
+  assert_eq(files.find(d).take(4).count(), 4)
+  match files.find(d).name("nothing").first()? {
+    some(_) -> assert(false)
+    none -> {}
+  }
+
+  var names: List[String] = []
+  var w = files.find(d).walk()
+  while true {
+    w.next()
+    let e = match w.entry {
+      some(e) -> e
+      none -> break
+    }
+    names.push(e.name())
+    if e.name() == "Models" {
+      w.skip_folder()
+    }
+    if e.name() == "build" {
+      w.skip_rest()
+    }
+  }
+  assert_eq(names, ["README.md", "app", "Models", "main.bx", "empty", "public", "build", "vendor", "lib", "lib.bx"])
+  w.next()
+  match w.entry {
+    some(_) -> assert(false)
+    none -> {}
+  }
+}
+
+fn test_each() -> ! {
+  let d = shop()
+  let seen: shared.Table[String, Int] = shared.table()
+  files.find(d).each(fn(e) -> files.Step! {
+    seen.put(e.relative(), 1)
+    match e.name() {
+      "app" -> files.SkipFolder
+      "public" -> files.Stop
+      _ -> files.GoOn
+    }
+  })
+  assert_eq(seen.keys().len(), 4)
+  files.find(d).each(fn(e) -> files.Step! {
+    seen.put(e.relative(), 1)
+    files.GoOn
+  })
+  assert_eq(seen.keys().len(), 15)
+  let broken: ! = files.find(d).each(fn(_e) -> files.Step! {
+    return Invalid("enough")
+  })
+  match broken {
+    ok -> assert(false)
+    err(e) -> assert_eq(e.message, "enough")
+  }
+}
+
+fn test_short_ones() -> ! {
+  let d = shop()
+  assert_eq(helping.inside(files.files(d)), ["README.md"])
+  assert_eq(files.all_files(d).len(), 8)
+  assert_eq(helping.inside(files.folders(d)), ["app", "empty", "public", "vendor"])
+  assert_eq(files.all_folders(d).len(), 7)
+}
+
+fn test_glob() -> ! {
+  let d = shop()
+  assert_eq(files.glob("{d}/app/**/order?.bx"), ["{d}/app/Models/order9.bx"])
+  assert_eq(files.glob("{d}/*/*.\{bx,png\}"), ["{d}/app/main.bx", "{d}/public/logo.png"])
+  assert_eq(files.glob("{d}/*/"), ["{d}/app", "{d}/empty", "{d}/public", "{d}/vendor"])
+  assert_eq(files.glob("{d}/.git*/*"), ["{d}/.github/ci.yml"])
+  assert_eq(files.glob("{d}/*hub/*"), [])
+  assert_eq(files.glob_with("{d}/*hub/*", files.Matching()), ["{d}/.github/ci.yml"])
+  assert_eq(files.glob("{d}/README.md"), ["{d}/README.md"])
+  assert_eq(files.glob("{d}/README.md/"), [])
+  assert_eq(files.glob("{d}/app/"), ["{d}/app"])
+  assert_eq(files.glob("{d}/nothing"), [])
+  assert_eq(files.glob("{d}/nothing/*"), [])
+  fs.write("{d}/a*b", "")
+  assert_eq(files.glob("{d}/a\\*b"), ["{d}/a*b"])
+  assert_eq(files.glob("/{d.split("/")[1].slice(0, 2)}*/").len() > 0, true)
+  assert(files.glob("tests/*_test.bx").len() > 3)
+  assert(files.glob("*.json").len() == 1)
+  assert(helping.is_about(files.glob("[a"), "[a"))
+}
+
+fn test_remove() -> ! {
+  let d = shop()
+  assert_eq(files.find(d).name("*.bx").remove(), 5)
+  assert_eq(files.find(d).folders().remove(), 5)
+  assert_eq(helping.inside(files.find(d).all()), ["README.md", "public", "public/build", "public/build/app.js", "public/logo.png"])
+}
+
+fn test_what_cannot_be() -> ! {
+  assert(helping.is_about(files.find("").all(), "needs a folder"))
+  assert(helping.is_about(files.find("/no/such/folder").all(), "no such file"))
+  assert_eq(files.find("/no/such/folder").skip_problems().count(), 0)
+  assert(helping.why(files.find(".").name("[a").all()) != "")
+  let found = files.find_in(["tests/data", "/no/such"]).found()
+  assert_eq(found.problems.len(), 1)
+  assert_eq(found.problems[0].path, "/no/such")
+  assert(found.paths().contains("tests/data/globs.txt"))
+}
+
+// The names of the folder where the program runs have no `./` before them.
+fn test_here() -> ! {
+  assert(files.find(".").paths().contains("files.bx"))
+  assert_eq(files.find("tests").name("find_test.bx").paths(), ["tests/find_test.bx"])
+}
+
+// Several cores find the same, in the same order.
+fn test_cores() -> ! {
+  let d = shop()
+  for f in [
+    files.find(d).hidden(),
+    files.find(d).hidden().contents_first().with_start(),
+    files.find_in([d, "{d}/README.md", "{d}/app", "/no/such"]).with_start().skip_problems(),
+    files.find(d).sort("size"),
+    files.find(d).reversed(),
+    files.find(d).files().max_depth(2)
+  ] {
+    let one = f.found()
+    let four = f.cores(4).found()
+    assert_eq(four.paths(), one.paths())
+    assert_eq(four.problems.len(), one.problems.len())
+  }
+}
+
+// More folders with rules than a process remembers, and more in one folder than
+// go in one message.
+fn test_cores_with_many_folders() -> ! {
+  let d = helping.tree([])
+  for i in 0..700 {
+    fs.make_dir("{d}/{i}/in")
+    fs.write("{d}/{i}/.gitignore", "*.{i % 3}\n")
+    fs.write("{d}/{i}/in/x.{i % 2}", "")
+  }
+  let f = files.find(d).hidden().gitignore()
+  assert_eq(f.cores(2).paths(), f.paths())
+}

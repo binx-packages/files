@@ -1,0 +1,13 @@
+/*
+  removing: folders with everything in them.
+*/
+
+import places.disk
+
+// A file, a link and not what it leads to, or a folder with all that is in it.
+fn remove(path: Bytes, folder: Bool) -> ! {
+  if folder {
+    disk.clear(path)
+  }
+  disk.remove(path, folder)
+}

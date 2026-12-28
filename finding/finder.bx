@@ -1,0 +1,489 @@
+/*
+  finder: what programs write to look for files.
+
+    files.find("src").name("*.bx").exclude("tests").all()?
+
+  Each setting gives a new Finder, so one can be kept and used many times. The
+  last call goes to the disk: `all`, `paths`, `first`, `count`, `found`, `walk`,
+  `each`, `stream`.
+*/
+
+import comparing.same.{Equal}
+import comparing.weighing.{Weight}
+import finding.plan.{Settings, Sort}
+import finding.types.{FileType}
+import finding.walk.{Problem, Step, Walk}
+import finding.sorting
+import finding.together
+import patterns.pattern
+import patterns.reading.{Matching}
+import places.disk
+import places.entry.{Entry}
+import time
+
+// Everything that was found, and what couldn't be read.
+type Found {
+  entries: List[Entry]
+  problems: List[Problem]
+
+  fn paths(self) -> List[String] {
+    var out: List[String] = []
+    for e in self.entries {
+      out.push(e.path)
+    }
+    out
+  }
+}
+
+type Finder {
+  roots: List[String]
+  set: Settings = Settings()
+
+  private fn with(self, set: Settings) -> Finder {
+    Finder(self.roots, set)
+  }
+
+  // ------------------------------------------------ what
+
+  // Only files. A link isn't one, unless links are followed.
+  fn files(self) -> Finder {
+    var s = self.set
+    s.wants = plan.Files
+    self.with(s)
+  }
+
+  fn folders(self) -> Finder {
+    var s = self.set
+    s.wants = plan.Folders
+    self.with(s)
+  }
+
+  fn links(self) -> Finder {
+    var s = self.set
+    s.wants = plan.Links
+    self.with(s)
+  }
+
+  // Names that match: "*.bx", "{a,b}*". More than one call: one of them must.
+  fn name(self, pattern: String) -> Finder {
+    var s = self.set
+    s.names.push(pattern)
+    self.with(s)
+  }
+
+  // And none of these.
+  fn not_name(self, pattern: String) -> Finder {
+    var s = self.set
+    s.not_names.push(pattern)
+    self.with(s)
+  }
+
+  // The path inside the folder: "src/**/*.bx". More than one call: one of them.
+  fn path(self, pattern: String) -> Finder {
+    var s = self.set
+    s.paths.push(pattern)
+    self.with(s)
+  }
+
+  fn not_path(self, pattern: String) -> Finder {
+    var s = self.set
+    s.not_paths.push(pattern)
+    self.with(s)
+  }
+
+  // The files of a language or a format: "php", "markdown", "image"...
+  fn type(self, type_: FileType) -> Finder {
+    var s = self.set
+    s.types.push(type_)
+    self.with(s)
+  }
+
+  fn not_type(self, type_: FileType) -> Finder {
+    var s = self.set
+    s.not_types.push(type_)
+    self.with(s)
+  }
+
+  // Patterns also match capitals for small letters, and small ones for capitals.
+  fn any_case(self) -> Finder {
+    var s = self.set
+    s.any_case = true
+    self.with(s)
+  }
+
+  // Files of so many bytes or more.
+  fn at_least(self, bytes: Int) -> Finder {
+    var s = self.set
+    s.at_least = bytes
+    self.with(s)
+  }
+
+  // Files of so many bytes or fewer.
+  fn at_most(self, bytes: Int) -> Finder {
+    var s = self.set
+    s.at_most = bytes
+    self.with(s)
+  }
+
+  fn changed_after(self, t: time.Time) -> Finder {
+    var s = self.set
+    s.after = disk.ns(t)
+    self.with(s)
+  }
+
+  fn changed_before(self, t: time.Time) -> Finder {
+    var s = self.set
+    s.before = disk.ns(t)
+    self.with(s)
+  }
+
+  // Files with this text in them.
+  fn contains(self, text: String) -> Finder {
+    var s = self.set
+    s.with_text.push(text)
+    self.with(s)
+  }
+
+  fn not_contains(self, text: String) -> Finder {
+    var s = self.set
+    s.without_text.push(text)
+    self.with(s)
+  }
+
+  // Your own question about each one.
+  fn filter(self, keep: fn(Entry) -> Bool) -> Finder {
+    var s = self.set
+    s.tests.push(keep)
+    self.with(s)
+  }
+
+  // ------------------------------------------------ where
+
+  // Folders that aren't looked into: "vendor" is every one of that name,
+  // "public/build" the one at that place. Patterns too: "*.cache".
+  fn exclude(self, folder: String) -> Finder {
+    var s = self.set
+    s.excluded.push(folder)
+    self.with(s)
+  }
+
+  // Leaves out what your function says, and a folder with all that is in it.
+  fn skip(self, leave_out: fn(Entry) -> Bool) -> Finder {
+    var s = self.set
+    s.skips.push(leave_out)
+    self.with(s)
+  }
+
+  // 1: only what is right in the folder. 2: in its folders too.
+  fn max_depth(self, n: Int) -> Finder {
+    var s = self.set
+    s.max_depth = n
+    self.with(s)
+  }
+
+  fn min_depth(self, n: Int) -> Finder {
+    var s = self.set
+    s.min_depth = n
+    self.with(s)
+  }
+
+  // Names that start with a dot too.
+  fn hidden(self) -> Finder {
+    var s = self.set
+    s.hidden = true
+    self.with(s)
+  }
+
+  // Goes where links lead, into each folder once.
+  fn follow_links(self) -> Finder {
+    var s = self.set
+    s.follow = true
+    s.once = true
+    self.with(s)
+  }
+
+  // Goes where links lead, each time that one leads there. A folder with many
+  // links to others can then have more paths than there is time for.
+  fn follow_every_link(self) -> Finder {
+    var s = self.set
+    s.follow = true
+    s.once = false
+    self.with(s)
+  }
+
+  // Not into the folders where another disk is.
+  fn same_disk(self) -> Finder {
+    var s = self.set
+    s.same_disk = true
+    self.with(s)
+  }
+
+  // The folder that was asked for is in the answer too.
+  fn with_start(self) -> Finder {
+    var s = self.set
+    s.with_start = true
+    self.with(s)
+  }
+
+  // ------------------------------------------------ .gitignore
+
+  // Leaves out what git ignores: .gitignore files, here and in the folders above
+  // up to the repository's top, .git/info/exclude, and the folder .git.
+  fn gitignore(self) -> Finder {
+    var s = self.set
+    s.git = true
+    self.with(s)
+  }
+
+  // `gitignore`, and what somebody ignores in all their repositories. `home` is
+  // their folder, `env.get("HOME")`: this package doesn't read it by itself.
+  fn gitignore_of(self, home: String) -> Finder {
+    var s = self.set
+    s.git = true
+    s.home = home
+    self.with(s)
+  }
+
+  // Files with this name have rules as .gitignore: ".dockerignore".
+  fn ignore_file(self, name: String) -> Finder {
+    var s = self.set
+    s.ignore_names.push(name)
+    self.with(s)
+  }
+
+  // This one file with rules, for the whole search.
+  fn ignore_from(self, path: String) -> Finder {
+    var s = self.set
+    s.ignore_files.push(path)
+    self.with(s)
+  }
+
+  // Lines as in .gitignore, that go before all the files: "!keep.log".
+  fn ignore(self, lines: String) -> Finder {
+    var s = self.set
+    s.ignore_lines += "{lines}\n"
+    self.with(s)
+  }
+
+  // A file with rules can have so many bytes: 1 MB when you don't say.
+  fn largest_ignore_file(self, bytes: Int) -> Finder {
+    var s = self.set
+    s.largest_ignore = bytes
+    self.with(s)
+  }
+
+  // ------------------------------------------------ in which order
+
+  // "name" (the default), "natural", "size", "changed", "extension", "unsorted".
+  fn sort(self, sort: Sort) -> Finder {
+    var s = self.set
+    s.sort = sort
+    s.by = none
+    self.with(s)
+  }
+
+  // Your own order: whether `a` comes before `b`.
+  fn sort_with(self, before: fn(Entry, Entry) -> Bool) -> Finder {
+    var s = self.set
+    s.by = before
+    self.with(s)
+  }
+
+  fn reversed(self) -> Finder {
+    var s = self.set
+    s.reversed = true
+    self.with(s)
+  }
+
+  // A folder comes after what is in it: to remove things, for example.
+  fn contents_first(self) -> Finder {
+    var s = self.set
+    s.contents_first = true
+    self.with(s)
+  }
+
+  // ------------------------------------------------ how
+
+  // Stops after so many.
+  fn take(self, n: Int) -> Finder {
+    var s = self.set
+    s.most = n
+    self.with(s)
+  }
+
+  // What can't be read is left out. Without it, `all` and the others fail.
+  fn skip_problems(self) -> Finder {
+    var s = self.set
+    s.skip_problems = true
+    self.with(s)
+  }
+
+  // Looks into so many folders at the same time.
+  fn cores(self, n: Int) -> Finder {
+    var s = self.set
+    s.cores = n
+    self.with(s)
+  }
+
+  // ------------------------------------------------ the answer
+
+  // One at a time: see `Walk`.
+  fn walk(self) -> Walk! {
+    walk.start(self.roots, plan.plan(self.set))
+  }
+
+  // All of them, and beside them what went wrong.
+  fn found(self) -> Found! {
+    // The three largest are only known when all are.
+    if self.set.sorts_all() {
+      var free = self.set
+      free.most = -1
+      let found = Finder(self.roots, free).found_here()
+      let entries = sorting.sorted(found.entries, self.set)
+      let most = self.set.most
+      return Found(most >= 0 and most < entries.len() ? entries.slice(0, most) : entries, found.problems)
+    }
+    self.found_here()
+  }
+
+  private fn found_here(self) -> Found! {
+    var w = self.walk()
+    if self.set.goes_together() {
+      let all = together.search(w.roots, w.plan)
+      return Found(all.entries, all.problems)
+    }
+    var out: List[Entry] = []
+    while true {
+      w.next()
+      match w.entry {
+        some(e) -> out.push(e)
+        none -> break
+      }
+    }
+    Found(out, w.problems)
+  }
+
+  fn all(self) -> List[Entry]! {
+    let found = self.found()
+    self.check(found.problems)
+    found.entries
+  }
+
+  private fn check(self, problems: List[Problem]) -> ! {
+    if problems.len() > 0 and not self.set.skip_problems {
+      return problems[0].error
+    }
+  }
+
+  // Only their paths.
+  fn paths(self) -> List[String]! {
+    let found = self.found()
+    self.check(found.problems)
+    found.paths()
+  }
+
+  // The first one, or none.
+  fn first(self) -> Entry?! {
+    self.take(1).all().first()
+  }
+
+  fn count(self) -> Int! {
+    var w = self.walk()
+    var n = 0
+    while true {
+      w.next()
+      match w.entry {
+        some(_) -> n += 1
+        none -> break
+      }
+    }
+    self.check(w.problems)
+    n
+  }
+
+  // Calls your function with each, which says how to go on.
+  fn each(self, f: fn(Entry) -> Step!) -> ! {
+    var w = self.walk()
+    while true {
+      w.next()
+      let e = match w.entry {
+        some(e) -> e
+        none -> break
+      }
+      let step = f(e)
+      match step {
+        GoOn -> {}
+        SkipFolder -> w.skip_folder()
+        Stop -> return
+      }
+    }
+    self.check(w.problems)
+  }
+
+  // How much it is, all together.
+  fn weigh(self) -> Weight! {
+    let out = weighing.weigh(self.walk())
+    self.check(out.problems)
+    out
+  }
+
+  // Files with the same bytes, in groups, the largest first.
+  fn equal_files(self) -> List[Equal]! {
+    same.equal_files(self.files().all())
+  }
+
+  /*
+    Removes what is found, and says how many that were. A folder goes only when
+    nothing is left in it: what the search leaves out stays, and its folder too.
+  */
+  fn remove(self) -> Int! {
+    var out = 0
+    let found = self.contents_first().found()
+    self.check(found.problems)
+    for e in found.entries {
+      let gone: ! = disk.remove(e.raw(), e.is_folder() and not e.is_link)
+      match gone {
+        ok -> out += 1
+        err(NotFound) -> {}
+        err(Conflict) -> {}
+        err(problem) -> if not self.set.skip_problems {
+          return problem
+        }
+      }
+    }
+    out
+  }
+}
+
+fn find(roots: List[String]) -> Finder {
+  Finder(roots)
+}
+
+// The paths that match, as a shell gives them: "src/**/*.bx".
+fn glob(text: String, how: Matching) -> List[String]! {
+  // The folders that are written out are gone to at once.
+  let folders = text.len() > 1 and text.ends_with("/")
+  let whole = folders ? text.slice(0, text.len() - 1) : text
+  var base: List[String] = []
+  let names = whole.split("/")
+  var at = 0
+  while at < names.len() and pattern.pattern(names[at], how)?.is_plain() {
+    base.push(pattern.unescaped(names[at], how))
+    at += 1
+  }
+  if at == names.len() {
+    let path = base.join("/")
+    let there = disk.info(path.to_bytes(), true) catch NotFound {
+      return []
+    }
+    return folders and there.kind != disk.Folder ? [] : [path]
+  }
+  let rest = names.slice(at, names.len()).join("/")
+  var set = Settings(paths: [rest], hidden: true, how: how, any_case: how.any_case, skip_problems: true)
+  set.wants = folders ? plan.Folders : plan.Everything
+
+  // Through links too, but not with `**`, which would go round and round.
+  set.follow = not rest.contains("**")
+  let root = base.len() == 0 ? "." : base.len() == 1 and base[0] == "" ? "/" : base.join("/")
+  Finder([root], set).paths()
+}

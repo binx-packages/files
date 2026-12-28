@@ -1,0 +1,313 @@
+/*
+  files: many files at once, for BinX.
+
+    import files
+
+    for file in files.find("src").name("*.bx").exclude("vendor").all()? {
+      print(file.path)
+    }
+
+    files.glob("public/*.{jpg,png}")?          // the paths that match
+    files.copy("public", "backup/public")?        // a whole folder
+    files.move("draft", "done")?
+    files.size("storage/logs")?                   // bytes, with all that is in it
+    files.write("config.json", text)?             // whole, or not at all
+    files.gitignore(".")?.ignores("app.log")?     // as git would say
+
+  This file is the door. The searches are in finding/, patterns in patterns/,
+  .gitignore in ignoring/, copies and changes in changing/, sizes and comparisons
+  in comparing/, names of files in paths/, and all that is asked of the system in
+  places/.
+*/
+
+import changing.removing
+import fs
+import ignoring.repository
+import places.modes
+import time
+
+export changing.copying.{Copied, Copying, Existing, ExistingFolder, Links, Progress}
+export changing.writing.{Writing}
+export comparing.same.{By, Difference, Equal}
+export comparing.weighing.{Weight}
+export finding.finder.{Finder, Found}
+export finding.plan.{Sort}
+export finding.types.{FileType}
+export finding.walk.{Problem, Step, Walk}
+export ignoring.checking.{GitIgnore, Reason}
+export ignoring.line.{Rule}
+export ignoring.rules.{Rules}
+export paths.paths.{clean, extension, folder, is_in, join, name, relative, stem, with_extension}
+export patterns.pattern.{Pattern, Patterns, escape}
+export patterns.reading.{Matching}
+export places.disk.{Info, Kind}
+export places.entry.{Entry}
+
+// A file with rules can have so many bytes, unless you say something else.
+let LARGEST_IGNORE = 1_048_576
+
+// ================================================================ finding
+
+// A search in a folder and all that is in it: see `Finder`.
+fn find(path: String) -> Finder {
+  finder.find([path])
+}
+
+// In several, one after the other.
+fn find_in(folders: List[String]) -> Finder {
+  finder.find(folders)
+}
+
+// The paths that match, in order: glob("public/**/*.{jpg,png}"). A star doesn't
+// match a name that starts with a dot, as in a shell.
+fn glob(pattern: String) -> List[String]! {
+  finder.glob(pattern, Matching(hidden_by_name: true))
+}
+
+fn glob_with(pattern: String, how: Matching) -> List[String]! {
+  finder.glob(pattern, how)
+}
+
+// The files right in a folder, without the hidden ones.
+fn files(path: String) -> List[Entry]! {
+  find(path).files().max_depth(1).all()
+}
+
+// And those in its folders too.
+fn all_files(path: String) -> List[Entry]! {
+  find(path).files().all()
+}
+
+// The folders right in a folder, without the hidden ones.
+fn folders(path: String) -> List[Entry]! {
+  find(path).folders().max_depth(1).all()
+}
+
+fn all_folders(path: String) -> List[Entry]! {
+  find(path).folders().all()
+}
+
+// ================================================================ patterns
+
+// Whether a path matches: matches("src/**/*.bx", "src/a/b.bx"). For more than one
+// path, keep a `pattern`.
+fn matches(pattern_: String, path: String) -> Bool! {
+  pattern(pattern_)?.matches(path)
+}
+
+fn pattern(text: String) -> Pattern! {
+  pattern.pattern(text, Matching())
+}
+
+fn pattern_with(text: String, how: Matching) -> Pattern! {
+  pattern.pattern(text, how)
+}
+
+// Many at once: as quick as one, up to some hundreds.
+fn patterns(texts: List[String]) -> Patterns! {
+  pattern.patterns(texts, Matching())
+}
+
+fn patterns_with(texts: List[String], how: Matching) -> Patterns! {
+  pattern.patterns(texts, how)
+}
+
+// ================================================================ .gitignore
+
+// What git ignores in this folder, asked one path at a time. A search does it by
+// itself: find(".").gitignore().
+fn gitignore(path: String) -> GitIgnore! {
+  checking.of(path, "", LARGEST_IGNORE)
+}
+
+// With what somebody ignores in all their repositories: `home` is their folder.
+fn gitignore_of(path: String, home: String) -> GitIgnore! {
+  checking.of(path, home, LARGEST_IGNORE)
+}
+
+// The rules of a text written as .gitignore, without looking at any disk.
+fn rules(text: String) -> Rules {
+  rules.read(text.to_bytes(), false, repository.TABLE)
+}
+
+// ================================================================ copying and moving
+
+// Copies a file, or a folder with everything in it. Files that are there already
+// are replaced: `copying` has the settings.
+fn copy(from: String, to: String) -> Copied! {
+  copying(from, to).run()
+}
+
+// Moves it, in one step on the same disk. Fails when `to` is there already.
+fn move(from: String, to: String) -> Copied! {
+  moving(from, to).existing("fail").existing_folder("refuse").run()
+}
+
+fn copying(from: String, to: String) -> Copying {
+  Copying(from: find(from).hidden(), root: from, to: to, whole: true)
+}
+
+fn moving(from: String, to: String) -> Copying {
+  Copying(from: find(from).hidden(), root: from, to: to, moves: true, whole: true)
+}
+
+// Copies what a search finds, each to the same place under `to`.
+fn copying_found(search: Finder, to: String) -> Copying! {
+  Copying(from: search, root: one_root(search)?, to: to)
+}
+
+fn moving_found(search: Finder, to: String) -> Copying! {
+  Copying(from: search, root: one_root(search)?, to: to, moves: true)
+}
+
+private fn one_root(search: Finder) -> String! {
+  if search.roots.len() != 1 {
+    return Invalid("only what is found in one folder can be copied: this search has {search.roots.len()}")
+  }
+  search.roots[0]
+}
+
+// ================================================================ removing
+
+// Removes a file, a link (and not what it leads to), or a folder with everything
+// in it. Fails with NotFound when there is nothing.
+fn remove(path: String) -> ! {
+  let raw = path.to_bytes()
+  removing.remove(raw, disk.info(raw, false)?.kind == disk.Folder)
+}
+
+// Removes what is in a folder, and leaves the folder.
+fn clean_folder(path: String) -> ! {
+  disk.clear(path.to_bytes())
+}
+
+// ================================================================ writing
+
+// Writes the whole text or nothing: whoever reads finds the old file or the new
+// one, also after a power cut. A file that was there keeps its permissions.
+fn write(path: String, text: String) -> ! {
+  writing.write(path, text.to_bytes(), Writing())
+}
+
+fn write_bytes(path: String, data: Bytes) -> ! {
+  writing.write(path, data, Writing())
+}
+
+fn write_with(path: String, data: Bytes, how: Writing) -> ! {
+  writing.write(path, data, how)
+}
+
+// The same for a file written in parts, by your function. When it fails, the old
+// file stays as it was.
+fn write_parts(path: String, how: Writing, write: fn(fs.File) -> !) -> ! {
+  writing.replace(path, how, write)
+}
+
+// ================================================================ one file
+
+// Size, dates, permissions. Of a link: those of what it leads to.
+fn info(path: String) -> Info! {
+  disk.info(path.to_bytes(), true)
+}
+
+// The same, of the link itself.
+fn link_info(path: String) -> Info! {
+  disk.info(path.to_bytes(), false)
+}
+
+fn is_file(path: String) -> Bool {
+  is_kind(path, true, disk.File)
+}
+
+fn is_folder(path: String) -> Bool {
+  is_kind(path, true, disk.Folder)
+}
+
+fn is_link(path: String) -> Bool {
+  is_kind(path, false, disk.Link)
+}
+
+private fn is_kind(path: String, follow: Bool, kind: Kind) -> Bool {
+  match disk.info(path.to_bytes(), follow) {
+    ok(info) -> info.kind == kind
+    err(_) -> false
+  }
+}
+
+// Makes a file with today's date, or gives the one that is there today's date.
+fn touch(path: String) -> ! {
+  let raw = path.to_bytes()
+  let made: ! = disk.write_new(raw, "".to_bytes(), modes.ANYBODY)
+  match made {
+    ok -> {}
+    err(Conflict) -> disk.set_times(raw, disk.ns(time.now()), disk.ns(time.now()), true)
+    err(e) -> return e
+  }
+}
+
+fn set_changed(path: String, when: time.Time) -> ! {
+  let raw = path.to_bytes()
+  disk.set_times(raw, disk.ns(when), disk.info(raw, true)?.read_ns, true)
+}
+
+// "644" or "rw-r--r--".
+fn set_permissions(path: String, permissions: String) -> ! {
+  disk.set_mode(path.to_bytes(), modes.read(permissions))
+}
+
+// The numbers of a user and a group: only an administrator may give files away.
+fn set_owner(path: String, owner: Int, group: Int) -> ! {
+  disk.set_owner(path.to_bytes(), owner, group, true)
+}
+
+// Makes a link at `path` that leads to `target`.
+fn link(target: String, path: String) -> ! {
+  disk.link(target.to_bytes(), path.to_bytes(), false)
+}
+
+// A second name for the same file, on the same disk.
+fn hard_link(target: String, path: String) -> ! {
+  disk.link(target.to_bytes(), path.to_bytes(), true)
+}
+
+// What a link leads to, as it's written in it.
+fn read_link(path: String) -> String! {
+  paths.shown(disk.read_link(path.to_bytes()))
+}
+
+// The path from `/`, without links and `..`. Fails when there is nothing.
+fn real_path(path: String) -> String! {
+  paths.shown(disk.real(path.to_bytes()))
+}
+
+// ================================================================ sizes and comparisons
+
+// The bytes of a file, or of all the files in a folder, hidden ones too.
+fn size(path: String) -> Int! {
+  weigh(path)?.bytes
+}
+
+// How many files and folders, what they weigh, and what they take on the disk.
+fn weigh(path: String) -> Weight! {
+  find(path).hidden().weigh()
+}
+
+// Whether two files have the same bytes.
+fn same(a: String, b: String) -> Bool! {
+  same.equal(a.to_bytes(), b.to_bytes())
+}
+
+// What differs between two folders: every byte of every file is compared.
+fn compare(left: String, right: String) -> Difference! {
+  compare_with(find(left).hidden(), find(right).hidden(), same.Contents)
+}
+
+// Between what two searches find. By "contents", "dates" or "sizes".
+fn compare_with(left: Finder, right: Finder, by: By) -> Difference! {
+  same.difference(left.all(), right.all(), by)
+}
+
+// Files with the same bytes, in groups, the largest first.
+fn equal_files(path: String) -> List[Equal]! {
+  find(path).hidden().equal_files()
+}

@@ -1,0 +1,395 @@
+/*
+  Copies and moves of whole folders, and what they do with what is there already.
+*/
+
+import command
+import files
+import fs
+import helping
+import shared
+import time
+
+fn photos() -> String! {
+  helping.tree(
+    [
+      "from/one.txt=one",
+      "from/.hidden=h",
+      "from/a/two.txt=two",
+      "from/a/b/three.txt=three",
+      "from/a/b/empty/",
+      "from/a/link->two.txt",
+      "from/broken->nowhere"
+    ]
+  )
+}
+
+fn test_a_whole_folder() -> ! {
+  let d = photos()
+  files.set_permissions("{d}/from/a/two.txt", "640")
+  files.set_permissions("{d}/from/a/b", "750")
+  let old = time.now().add_days(-10)
+  files.set_changed("{d}/from/one.txt", old)
+  files.set_changed("{d}/from/a", old)
+
+  let c = files.copy("{d}/from", "{d}/deep/down/to/")
+  assert_eq([c.files, c.folders, c.links, c.bytes, c.skipped], [4, 4, 2, 12, 0])
+  assert(files.compare("{d}/from", "{d}/deep/down/to").is_same())
+  let to = "{d}/deep/down/to"
+  assert_eq(files.info("{to}/a/two.txt").permission_digits(), "640")
+  assert_eq(files.info("{to}/a/b").permission_digits(), "750")
+  assert_eq(files.info("{to}/one.txt").changed().unix(), old.unix())
+  assert_eq(files.info("{to}/a").changed().unix(), old.unix())
+  assert_eq(files.read_link("{to}/a/link"), "two.txt")
+  assert_eq(files.read_link("{to}/broken"), "nowhere")
+}
+
+fn test_without_dates_or_permissions() -> ! {
+  let d = helping.tree(["from/x/a=1"])
+  files.set_permissions("{d}/from/x/a", "600")
+  files.set_permissions("{d}/from/x", "700")
+  files.set_changed("{d}/from/x/a", time.now().add_days(-10))
+  let c = files.copying("{d}/from", "{d}/to").without_permissions().without_times().without_sharing()
+  assert_eq(c.synced().run().files, 1)
+  assert_eq(files.info("{d}/to/x/a").permission_digits(), "644")
+  assert_eq(files.info("{d}/to/x").permission_digits(), "755")
+  assert(time.now().unix() - files.info("{d}/to/x/a").changed().unix() < 1_000)
+
+  // With permissions and not the dates, and the owner, who is the same.
+  assert_eq(files.copying("{d}/from", "{d}/two").without_times().with_owner().run().files, 1)
+  assert_eq(files.info("{d}/two/x/a").permission_digits(), "600")
+  assert(time.now().unix() - files.info("{d}/two/x/a").changed().unix() < 1_000)
+}
+
+fn test_one_file() -> ! {
+  let d = helping.tree(["a.txt=a", "l->a.txt"])
+  assert_eq(files.copy("{d}/a.txt", "{d}/new/b.txt").files, 1)
+  assert_eq(fs.read("{d}/new/b.txt"), "a")
+
+  // Asked for by its link, it's the file.
+  assert_eq(files.copy("{d}/l", "{d}/c.txt").files, 1)
+  assert(not files.is_link("{d}/c.txt"))
+  assert_eq(files.move("{d}/a.txt", "{d}/moved/a.txt").renamed, true)
+  assert_eq(fs.read("{d}/moved/a.txt"), "a")
+  assert(not fs.exists("{d}/a.txt"))
+}
+
+fn test_files_that_are_there() -> ! {
+  let d = helping.tree(["from/a=new", "from/b=new", "to/a=old one", "to/z=stays"])
+  let old = time.now().add_days(-10)
+  files.set_changed("{d}/to/a", old)
+  let c = files.copying("{d}/from", "{d}/to")
+
+  assert_eq(c.existing("skip").run().skipped, 1)
+  assert_eq(fs.read("{d}/to/a"), "old one")
+  fs.remove("{d}/to/b")
+  assert(helping.is_about(c.existing("fail").run(), "exists already"))
+  assert_eq(fs.read("{d}/to/a"), "old one")
+
+  assert_eq(c.existing("older").run().files, 2)
+  assert_eq(fs.read("{d}/to/a"), "new")
+  assert_eq(c.existing("older").run().skipped, 2)
+  fs.write("{d}/to/a", "changed")
+  assert_eq(c.run().files, 2)
+  assert_eq(fs.read("{d}/to/a"), "new")
+  assert_eq(fs.read("{d}/to/z"), "stays")
+
+  // Nothing is left of the way there.
+  assert_eq(fs.list("{d}/to"), ["a", "b", "z"])
+}
+
+fn test_folders_that_are_there() -> ! {
+  let d = helping.tree(["from/x/a=1", "to/x/b=2", "to/c=3"])
+  let c = files.copying("{d}/from", "{d}/to")
+  assert(helping.is_about(c.existing_folder("refuse").run(), "exists already"))
+  assert_eq(c.existing_folder("leave-alone").run().files, 0)
+  assert_eq(fs.list("{d}/to"), ["c", "x"])
+  assert_eq(c.existing_folder("clear").run().files, 1)
+  assert_eq(fs.list("{d}/to"), ["x"])
+  assert_eq(fs.list("{d}/to/x"), ["a"])
+}
+
+fn test_a_file_where_a_folder_goes() -> ! {
+  let d = helping.tree(["from/x/a=1", "to/x=file", "file=f", "other/a/b=folder", "one/a=file", "l->to"])
+  assert(helping.is_about(files.copying("{d}/from", "{d}/to").existing("skip").run(), "there is a file"))
+  assert_eq(files.copy("{d}/from", "{d}/to").files, 1)
+  assert_eq(fs.read("{d}/to/x/a"), "1")
+  assert(helping.is_about(files.copy("{d}/from", "{d}/file"), "there is a file"))
+  assert(helping.is_about(files.copy("{d}/one", "{d}/other"), "there is a folder"))
+  assert(helping.is_about(files.copy("{d}/file", "{d}/other"), "there is a folder"))
+}
+
+fn test_links() -> ! {
+  let d = helping.tree(["out/f=far", "from/a=1", "from/l->a", "from/dir->../out", "from/broken->no"])
+  let c = files.copying("{d}/from", "{d}/to")
+  assert_eq(c.links("leave-out").run().skipped, 3)
+  assert_eq(fs.list("{d}/to"), ["a"])
+
+  let followed = files.copying("{d}/from", "{d}/whole").links("follow").run()
+  assert_eq([followed.files, followed.links], [3, 1])
+  assert_eq(fs.read("{d}/whole/dir/f"), "far")
+  assert(not files.is_link("{d}/whole/l"))
+
+  // Again over links that are there.
+  assert_eq(c.run().links, 3)
+  assert_eq(c.existing("skip").run().skipped, 4)
+  assert(helping.is_about(c.existing("fail").run(), "exists already"))
+  assert_eq(c.run().links, 3)
+  fs.remove("{d}/to/l")
+  fs.make_dir("{d}/to/l/x")
+  assert(helping.is_about(c.run(), "there is a folder"))
+
+  // A link in the new place never leads the copy somewhere else.
+  let e = helping.tree(["from/x/a=1", "safe/", "to/x->../safe"])
+  assert_eq(files.copy("{e}/from", "{e}/to").files, 1)
+  assert_eq(fs.list("{e}/safe"), [])
+  assert_eq(fs.read("{e}/to/x/a"), "1")
+}
+
+fn test_into_itself() -> ! {
+  let d = helping.tree(["a/b/c=1", "ab/", "l->a"])
+  assert(helping.is_about(files.copy("{d}/a", "{d}/a/b/new"), "inside it"))
+  assert(helping.is_about(files.copy("{d}/a", "{d}/a"), "inside it"))
+  assert(helping.is_about(files.copy("{d}/a", "{d}/l/new/x"), "inside it"))
+  assert(helping.is_about(files.copying("{d}/a/b", "{d}/a").existing_folder("clear").run(), "is inside it"))
+  assert(helping.is_about(files.copy("{d}/a/b/c", "{d}/a/b/c"), "to itself"))
+  assert(helping.is_about(files.move("{d}/a", "{d}/a/x"), "inside it"))
+  assert(helping.is_about(files.moving("{d}/a/b/c", "{d}/a/b/c").run(), "to itself"))
+  assert(helping.is_about(files.copy("{d}/a", ""), "needs a place"))
+  assert(helping.is_about(files.copy("{d}/nothing", "{d}/x"), "no such file"))
+  assert_eq(files.copy("{d}/a", "{d}/ab").files, 1)
+  assert_eq(files.copy("{d}/a/b", "{d}/a").files, 1)
+  assert_eq(fs.read("{d}/a/c"), "1")
+}
+
+fn test_progress() -> ! {
+  let d = helping.tree(["from/a=12345", "from/b=12345"])
+  fs.write_bytes("{d}/from/large", "0123456789".repeat(900_000).to_bytes())
+  let seen: shared.Table[Int, String] = shared.table()
+  let c = files.copying("{d}/from", "{d}/to").without_sharing().counted()
+  let done = c.progress(fn(p) {
+    let n = seen.len()
+    seen.put(n, "{p.files}/{p.total_files} {p.bytes}/{p.total_bytes} {p.percent()}")
+    true
+  }).run()
+  assert_eq(done.bytes, 9_000_010)
+  assert_eq(seen.get(0) ?? "", "1/3 5/9000010 0")
+  assert_eq(seen.get(2) ?? "", "2/3 4194314/9000010 46")
+  assert_eq(seen.get(seen.len() - 1) ?? "", "3/3 9000010/9000010 100")
+
+  // Stopped in the middle of the large one: no half of it is left.
+  let half = files.copying("{d}/from", "{d}/half").without_sharing().progress(fn(p) => p.bytes < 4_000_000).run()
+  assert(half.stopped)
+  assert_eq(half.files, 2)
+  assert_eq(fs.list("{d}/half"), ["a", "b"])
+  let one = files.copying("{d}/from", "{d}/one").progress(fn(_p) => false).run()
+  assert(one.stopped)
+  assert_eq(one.files, 1)
+
+  // Over one that is there: it stays as it was.
+  fs.write("{d}/half/large", "old")
+  assert(files.copying("{d}/from/large", "{d}/half/large").without_sharing().progress(fn(_p) => false).run().stopped)
+  assert_eq(fs.read("{d}/half/large"), "old")
+  assert_eq(fs.list("{d}/half"), ["a", "b", "large"])
+  assert_eq(files.Progress("").percent(), 0)
+}
+
+fn test_what_a_search_finds() -> ! {
+  let d = photos()
+  let texts = files.find("{d}/from").name("t*.txt")
+  assert_eq(files.copying_found(texts, "{d}/to")?.run().files, 2)
+  assert_eq(files.find("{d}/to").files().count(), 2)
+  assert(not fs.exists("{d}/to/a/b/empty"))
+  assert_eq(files.copying_found(texts, "{d}/flat")?.renamed(fn(p) => files.name(p)).run().files, 2)
+  assert_eq(fs.list("{d}/flat"), ["three.txt", "two.txt"])
+  assert_eq(files.moving_found(texts, "{d}/moved")?.run().files, 2)
+  assert_eq(files.find("{d}/from").name("t*.txt").count(), 0)
+  assert_eq(fs.read("{d}/from/one.txt"), "one")
+  let two = files.find_in([d, d])
+  assert(helping.is_about(files.copying_found(two, "x"), "only what is found in one folder"))
+  assert(helping.is_about(files.moving_found(two, "x"), "only what is found in one folder"))
+}
+
+fn test_moves() -> ! {
+  let d = photos()
+  let c = files.move("{d}/from", "{d}/far/away/to")
+  assert(c.renamed)
+  assert(not fs.exists("{d}/from"))
+  assert_eq(files.find("{d}/far/away/to").hidden().count(), 9)
+
+  helping.add(d, ["from/a/two.txt=new two", "from/a/more.txt=more", "from/a/link->elsewhere"])
+  assert(helping.is_about(files.move("{d}/from", "{d}/far/away/to"), "exists already"))
+  let m = files.moving("{d}/from", "{d}/far/away/to")
+  assert_eq(m.existing_folder("leave-alone").run().skipped, 1)
+  let merged = m.run()
+  assert_eq([merged.files, merged.links], [2, 1])
+  assert(not merged.renamed)
+  assert(not fs.exists("{d}/from"))
+  assert_eq(fs.read("{d}/far/away/to/a/two.txt"), "new two")
+
+  // What was skipped stays where it was.
+  helping.add(d, ["from/a/two.txt=newer", "from/b=b"])
+  assert_eq(m.existing("skip").run().skipped, 1)
+  assert_eq(files.find("{d}/from").files().count(), 1)
+  assert_eq(m.existing_folder("clear").run().renamed, true)
+  assert_eq(files.find("{d}/far/away/to").files().count(), 1)
+}
+
+fn test_moves_of_one_file() -> ! {
+  let d = helping.tree(["a=a", "b=b", "x/y=1"])
+  assert(helping.is_about(files.move("{d}/a", "{d}/b"), "exists already"))
+  assert_eq(files.moving("{d}/a", "{d}/b").existing("skip").run().skipped, 1)
+  assert(helping.is_about(files.moving("{d}/a", "{d}/x").run(), "exists already"))
+  assert(files.moving("{d}/a", "{d}/b").run().renamed)
+  assert_eq(fs.read("{d}/b"), "a")
+  assert(not fs.exists("{d}/a"))
+  assert(helping.is_about(files.move("{d}/a", "{d}/c"), "no such file"))
+}
+
+fn test_problems() -> ! {
+  let d = helping.tree(["from/a=1", "from/b/c=2", "from/d=3", "to/b=file"])
+  let search = files.find("{d}/from").skip_problems()
+  let c = files.copying_found(search, "{d}/to")?.existing("skip").run()
+  assert_eq(c.files, 2)
+  assert_eq(c.problems.len(), 1)
+  assert(c.problems[0].path.ends_with("/from/b"))
+}
+
+// Many at once copy the same, and say the same.
+fn test_cores() -> ! {
+  let d = fs.temp_dir()
+  for i in 0..300 {
+    fs.make_dir("{d}/from/{i % 17}/{i % 5}")
+    fs.write("{d}/from/{i % 17}/{i % 5}/{i}", "file {i}")
+  }
+  let done: shared.Table[Int, Int] = shared.table()
+  let c = files.copying("{d}/from", "{d}/to").cores(4).progress(fn(p) {
+    done.put(p.files, 1)
+    true
+  })
+  assert_eq(c.run().files, 300)
+  assert_eq(done.len(), 300)
+  assert(files.compare("{d}/from", "{d}/to").is_same())
+  assert(helping.is_about(c.existing("fail").run(), "exists already"))
+  assert_eq(files.moving("{d}/from", "{d}/to").cores(4).run().files, 300)
+  assert(not fs.exists("{d}/from"))
+}
+
+fn test_what_comes_between() -> ! {
+  // A file that goes away after it was found.
+  let d = helping.tree(["from/a=1", "from/b=2", "from/x/c=3"])
+  let c = files.copying("{d}/from", "{d}/to").progress(fn(_p) {
+    fs.remove("{d}/from/b") catch _ {}
+    true
+  }).run()
+  assert_eq(c.files, 2)
+  assert_eq(fs.list("{d}/to"), ["a", "x"])
+
+  // The new folder goes away before it gets its dates.
+  let gone = helping.why(files.copying("{d}/from", "{d}/two").progress(fn(p) {
+    if p.path.ends_with("c") {
+      fs.remove_all("{d}/two") catch _ {}
+    }
+    true
+  }).run())
+  assert(gone.contains("no such file"), gone)
+
+  // A folder takes the place of a file that is being replaced.
+  fs.write_bytes("{d}/large", "0123456789".repeat(900_000).to_bytes())
+  fs.write("{d}/three", "old")
+  let late = helping.why(files.copying("{d}/large", "{d}/three").without_sharing().progress(fn(_p) {
+    fs.remove("{d}/three") catch _ {}
+    fs.make_dir("{d}/three/x") catch _ {}
+    true
+  }).run())
+  assert(late.contains("it's a folder"), late)
+  assert_eq(files.find(d).name("*.tmp").hidden().count(), 0)
+}
+
+fn test_places_that_cannot_be() -> ! {
+  let d = helping.tree(["a=1", "file=x", "from/x/b=1", "from/l->b", "shut/"])
+  assert(helping.is_about(files.copy("{d}/a", "{d}/file/x/y"), "isn't a folder"))
+  assert_eq(files.copy("{d}/a", "{d}/n//m/a").files, 1)
+  assert(helping.is_about(files.moving("{d}/from", "{d}/to").links("follow").run(), "a move keeps links"))
+  assert(helping.is_about(files.moving_found(files.find("{d}/from").follow_links(), "{d}/to")?.run(), "a move keeps links"))
+
+  let links = files.copying_found(files.find("{d}/from").links(), "{d}/links/in")?
+  assert_eq(links.renamed(fn(p) => "far/{p}").run().links, 1)
+  assert_eq(files.read_link("{d}/links/in/far/l"), "b")
+  assert_eq(links.run().links, 1)
+  assert(helping.is_about(links.existing("fail").run(), "exists already"))
+
+  files.set_permissions("{d}/shut", "555")
+  let shut = files.info("{d}/shut")
+  if command.new("id").arg("-u").run().output().trim() != "0" {
+    assert(helping.is_about(files.move("{d}/a", "{d}/shut/a"), "permission denied"))
+    assert(helping.is_about(files.copying_found(files.find("{d}/from").folders(), "{d}/shut")?.run(), "permission denied"))
+    assert(helping.is_about(files.copying_found(files.find("{d}/from").links(), "{d}/shut")?.run(), "permission denied"))
+  }
+  assert_eq(shut.permission_digits(), "555")
+  files.set_permissions("{d}/shut", "755")
+}
+
+fn test_two_names_of_one_file() -> ! {
+  let d = helping.tree(["a=1"])
+  files.hard_link("{d}/a", "{d}/b")
+  assert(helping.is_about(files.moving("{d}/a", "{d}/b").run(), "two names of the same file"))
+  assert_eq(fs.list(d), ["a", "b"])
+
+  // Other capitals only: another file on Linux, the same one on most Macs.
+  files.move("{d}/b", "{d}/B")
+  assert_eq(fs.list(d), ["B", "a"])
+}
+
+/*
+  From one disk to another, where a move can't be another name: a small disk is
+  made for it, in a file (macOS), or /dev/shm is one (Linux).
+*/
+fn test_another_disk() -> ! {
+  let d = helping.tree(["from/a=1", "from/x/b=2", "from/l->a", "from/shut/c=3"])
+  var other = "/dev/shm/files-test-{files.name(files.folder(d))}"
+  let mac = fs.exists("/usr/bin/hdiutil")
+  if mac {
+    other = "{d}/other"
+    fs.make_dir(other)
+    let made = command.new("sh").arg("-c").arg(
+      "hdiutil create -quiet -size 8m -fs HFS+ -volname files-test \"$1.dmg\" && hdiutil attach -quiet -nobrowse -mountpoint \"$1\" \"$1.dmg\""
+    ).arg("sh").arg(other).run()
+    assert_eq(made.code, 0)
+  } else {
+    fs.make_dir(other)
+  }
+  let result: ! = across(d, other)
+  if mac {
+    let _ = command.new("hdiutil").arg("detach").arg("-quiet").arg("-force").arg(other).run()
+  } else {
+    files.remove(other)
+  }
+  result
+}
+
+fn across(d: String, other: String) -> ! {
+  assert(files.info(d).disk != files.info(other).disk)
+  let to = "{other}/to"
+  let moved = files.move("{d}/from", to)
+  assert(not moved.renamed)
+  assert_eq([moved.files, moved.links, moved.folders], [3, 1, 3])
+  assert(not fs.exists("{d}/from"))
+  assert_eq(fs.read("{to}/x/b"), "2")
+  assert_eq(files.read_link("{to}/l"), "a")
+
+  // One file, over another one.
+  fs.write("{d}/a", "new")
+  assert_eq(files.moving("{d}/a", "{to}/a").run().files, 1)
+  assert_eq(fs.read("{to}/a"), "new")
+
+  // What can't be taken away is told, and is in both places.
+  helping.add(d, ["keep/f=1"])
+  files.set_permissions("{d}/keep", "555")
+  let kept = helping.why(files.move("{d}/keep", "{other}/kept"))
+  files.set_permissions("{d}/keep", "755")
+  if command.new("id").arg("-u").run().output().trim() != "0" {
+    assert(kept.contains("permission denied"), kept)
+    assert(fs.exists("{d}/keep/f"))
+  }
+  files.set_permissions("{other}/kept", "755")
+}

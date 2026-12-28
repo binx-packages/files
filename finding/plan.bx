@@ -1,0 +1,264 @@
+/*
+  plan: what a search looks for, as it was asked (`Settings`), and made ready to
+  be asked about thousands of names (`Plan`).
+*/
+
+import finding.types.{FileType}
+import ignoring.levels.{Level}
+import ignoring.repository
+import ignoring.rules
+import patterns.pattern.{Patterns}
+import patterns.reading.{Matching}
+import places.disk.{Info}
+import places.entry.{Entry}
+
+// What to give.
+enum Wants {
+  Everything = "everything"
+  Files = "files"
+  Folders = "folders"
+  Links = "links"
+}
+
+// In which order.
+enum Sort {
+  Name = "name"         // byte by byte: file10 before file2, capitals first
+  Natural = "natural"   // as people count: file2 before file10, capitals don't matter
+  Size = "size"         // the smallest first
+  Changed = "changed"   // the oldest first
+  Extension = "extension"
+  Unsorted = "unsorted" // as the disk gives them: a little quicker
+}
+
+// Before and after every date.
+let EVER = -9_223_372_036_854_775_807
+let NEVER = 9_223_372_036_854_775_807
+
+type Settings {
+  wants: Wants = Everything
+  names: List[String] = []
+  not_names: List[String] = []
+  paths: List[String] = []
+  not_paths: List[String] = []
+  excluded: List[String] = []
+  types: List[FileType] = []
+  not_types: List[FileType] = []
+  any_case: Bool = false
+  how: Matching = Matching() // what the patterns mean
+
+  // About the file itself, which takes a question to the disk for each.
+  at_least: Int = -1
+  at_most: Int = -1
+  after: Int = EVER // nanoseconds: later than this one
+  before: Int = NEVER
+  with_text: List[String] = []
+  without_text: List[String] = []
+  tests: List[fn(Entry) -> Bool] = []
+  skips: List[fn(Entry) -> Bool] = []
+
+  // Where to go.
+  min_depth: Int = 0
+  max_depth: Int = -1
+  hidden: Bool = false
+  follow: Bool = false
+  once: Bool = false // goes into each folder once, whatever leads there
+  same_disk: Bool = false
+  contents_first: Bool = false
+  with_start: Bool = false
+
+  // What to leave out.
+  git: Bool = false
+  home: String = "" // whose own settings of git count too
+  ignore_names: List[String] = [] // files as .gitignore, in any folder
+  ignore_files: List[String] = [] // files anywhere, for the whole search
+  ignore_lines: String = ""       // lines that go before all the others
+  largest_ignore: Int = 1_048_576
+
+  sort: Sort = Name
+  by: (fn(Entry, Entry) -> Bool)? = none
+  reversed: Bool = false
+  most: Int = -1
+  skip_problems: Bool = false
+  cores: Int = 1
+
+  // On several cores: but not when what is found first changes the rest.
+  fn goes_together(self) -> Bool {
+    self.cores > 1 and not self.once and self.most < 0
+  }
+
+  fn sorts_all(self) -> Bool {
+    match self.by {
+      some(_) -> true
+      none -> self.sort == Size or self.sort == Changed or self.sort == Extension
+    }
+  }
+
+  fn names_matter(self) -> Bool {
+    self.names.len() + self.not_names.len() + self.types.len() + self.not_types.len() > 0
+  }
+}
+
+type Plan {
+  set: Settings
+  names: Patterns
+  not_names: Patterns
+  paths: Patterns
+  not_paths: Patterns
+  excluded: Patterns // those with a `/`
+  excluded_names: Patterns
+  types: Patterns
+  not_types: Patterns
+  first: List[Level] // before all other rules
+  last: List[Level]  // after them
+  ignores: Bool
+  asks_disk: Bool // an answer needs the size or the dates
+  sorts: Bool // in another order than the disk's or that of names
+  flags: Int
+
+  // Whether this one is asked for. Its folder was found already.
+  fn accepts(self, e: Entry) -> Bool! {
+    let set = self.set
+    if e.depth < set.min_depth {
+      return false
+    }
+    let name = set.names_matter() ? e.name() : ""
+    let right_kind = match set.wants {
+      Everything -> true
+      Files -> e.kind == disk.File
+      Folders -> e.kind == disk.Folder
+      Links -> e.kind == disk.Link or e.is_link
+    }
+    if not right_kind {
+      return false
+    }
+    if set.names.len() > 0 and not self.names.matches(name) {
+      return false
+    }
+    if set.not_names.len() > 0 and self.not_names.matches(name) {
+      return false
+    }
+    if set.paths.len() > 0 and not self.paths.matches(e.relative()) {
+      return false
+    }
+    if set.not_paths.len() > 0 and self.not_paths.matches(e.relative()) {
+      return false
+    }
+    if set.types.len() > 0 and (e.kind != disk.File or not self.types.matches(name)) {
+      return false
+    }
+    if set.not_types.len() > 0 and e.kind == disk.File and self.not_types.matches(name) {
+      return false
+    }
+    if self.asks_disk and not self.fits(e.info()) {
+      return false
+    }
+    for f in set.tests {
+      if not f(e) {
+        return false
+      }
+    }
+    if set.with_text.len() + set.without_text.len() > 0 {
+      if e.kind != disk.File {
+        return false
+      }
+      for text in set.with_text {
+        if not e.contains(text) {
+          return false
+        }
+      }
+      for text in set.without_text {
+        if e.contains(text) {
+          return false
+        }
+      }
+    }
+    true
+  }
+
+  // A size is asked of files alone, a date of everything.
+  private fn fits(self, info: Info) -> Bool {
+    let set = self.set
+    if set.at_least >= 0 or set.at_most >= 0 {
+      let small = set.at_least >= 0 and info.size < set.at_least
+      let large = set.at_most >= 0 and info.size > set.at_most
+      if info.kind != disk.File or small or large {
+        return false
+      }
+    }
+    info.changed_ns > set.after and info.changed_ns < set.before
+  }
+
+  // Whether a search goes into this folder.
+  fn enters(self, e: Entry) -> Bool {
+    let set = self.set
+    if set.max_depth >= 0 and e.depth >= set.max_depth {
+      return false
+    }
+
+    // Where nothing can match, there is no use in looking.
+    not (set.paths.len() > 0 and e.depth > 0 and not self.paths.could_be_in(e.relative()))
+  }
+
+  // Whether this folder was asked to be left out with everything in it.
+  fn leaves_out(self, e: Entry, name: String) -> Bool {
+    self.set.excluded.len() > 0 and (self.excluded_names.matches(name) or self.excluded.matches(e.relative()))
+  }
+}
+
+fn plan(set: Settings) -> Plan! {
+  var how = set.how
+  how.any_case = set.any_case
+  var by_name: List[String] = []
+  var by_path: List[String] = []
+  for text in set.excluded {
+    let plain = text.ends_with("/") ? text.slice(0, text.len() - 1) : text
+    if plain.contains("/") {
+      by_path.push(plain.starts_with("/") ? plain.slice(1, plain.len()) : plain)
+    } else {
+      by_name.push(plain)
+    }
+  }
+  var last: List[Level] = []
+  for path in set.ignore_files {
+    let text = disk.read_all(path.to_bytes())
+    last.push(Level(path.to_bytes(), 0, rules.read(text, set.any_case, repository.TABLE)))
+  }
+  var first: List[Level] = []
+  if set.ignore_lines != "" {
+    first.push(Level("".to_bytes(), 0, rules.read(set.ignore_lines.to_bytes(), set.any_case, repository.TABLE)))
+  }
+  let asks = set.at_least >= 0 or set.at_most >= 0 or set.after > EVER or set.before < NEVER
+  let weighs = set.sort == Size or set.sort == Changed
+  let custom = match set.by {
+    some(_) -> true
+    none -> false
+  }
+  let sorts = custom or set.reversed or not (set.sort == Name or set.sort == Unsorted)
+  Plan(
+    set: set,
+    names: pattern.patterns(set.names, how),
+    not_names: pattern.patterns(set.not_names, how),
+    paths: pattern.patterns(set.paths, how),
+    not_paths: pattern.patterns(set.not_paths, how),
+    excluded: pattern.patterns(by_path, how),
+    excluded_names: pattern.patterns(by_name, how),
+    types: pattern.patterns(names_of(set.types), how),
+    not_types: pattern.patterns(names_of(set.not_types), how),
+    first: first,
+    last: last,
+    ignores: set.git or set.ignore_names.len() + set.ignore_files.len() > 0 or set.ignore_lines != "",
+    asks_disk: asks,
+    sorts: sorts,
+    flags: (set.sort == Unsorted ? 0 : disk.SORTED) | (set.follow ? disk.FOLLOW : 0) | (asks or weighs ? disk.INFO : 0)
+  )
+}
+
+private fn names_of(list: List[FileType]) -> List[String] {
+  var out: List[String] = []
+  for t in list {
+    for name in types.names(t) {
+      out.push(name)
+    }
+  }
+  out
+}

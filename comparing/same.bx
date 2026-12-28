@@ -1,0 +1,229 @@
+/*
+  same: files with the same bytes, and what differs between two folders.
+*/
+
+import crypto
+import paths.paths
+import places.disk.{Info}
+import places.entry.{Entry}
+
+// Whether two files have the same bytes.
+fn equal(a: Bytes, b: Bytes) -> Bool! {
+  let one = disk.info(a, true)
+  let two = disk.info(b, true)
+  if one.kind != disk.File or two.kind != disk.File {
+    return Invalid("only files can be compared: one of \"{paths.shown(a)}\" and \"{paths.shown(b)}\" isn't one")
+  }
+  if one.same_file(two) {
+    return true
+  }
+  if one.size != two.size {
+    return false
+  }
+  equal_bytes(a, b)
+}
+
+private fn equal_bytes(a: Bytes, b: Bytes) -> Bool! {
+  var at = 0
+  while true {
+    let one = disk.read(a, at, disk.PART)
+    if one != disk.read(b, at, disk.PART) {
+      return false
+    }
+    if one.len() < disk.PART {
+      return true
+    }
+    at += one.len()
+  }
+}
+
+// ================================================================ two folders
+
+// How to compare the files of two folders.
+enum By {
+  Contents = "contents" // every byte
+  Dates = "dates"       // the size and the date: quick, and right after a copy that keeps dates
+  Sizes = "sizes"
+}
+
+type Difference {
+  only_left: List[String] = []  // paths inside the folders
+  only_right: List[String] = []
+  changed: List[String] = []    // in both, and not the same
+
+  fn is_same(self) -> Bool {
+    self.only_left.len() + self.only_right.len() + self.changed.len() == 0
+  }
+}
+
+fn difference(left: List[Entry], right: List[Entry], by: By) -> Difference! {
+  var others: Map[String, Entry] = {}
+  for e in right {
+    others[inside(e)] = e
+  }
+  var out = Difference()
+  var both: Map[String, Bool] = {}
+  for e in left {
+    match others[inside(e)] {
+      some(o) -> {
+        both[inside(e)] = true
+        if not alike(e, o, by) {
+          out.changed.push(e.relative())
+        }
+      }
+      none -> out.only_left.push(e.relative())
+    }
+  }
+  for e in right {
+    if not both.has(inside(e)) {
+      out.only_right.push(e.relative())
+    }
+  }
+  out
+}
+
+// The path inside its folder. One that isn't UTF-8 as its bytes, after a `/`,
+// which no other starts with.
+private fn inside(e: Entry) -> String {
+  match e.bytes {
+    // `start` is about the text: what comes after it is as long as `depth` names.
+    some(raw) -> {
+      var i = raw.len()
+      var left = e.depth
+      while i > 0 and left > 0 {
+        i -= 1
+        if raw.byte(i) == 47 {
+          left -= 1
+        }
+      }
+      "/{raw.slice(left == 0 ? i + 1 : i, raw.len()).hex()}"
+    }
+    none -> e.relative()
+  }
+}
+
+private fn alike(a: Entry, b: Entry, by: By) -> Bool! {
+  if a.kind != b.kind {
+    return false
+  }
+  match a.kind {
+    Folder -> true
+    Link -> disk.read_link(a.raw())? == disk.read_link(b.raw())?
+    Other -> true
+    File -> {
+      let one = a.info()
+      let two = b.info()
+      if one.size != two.size {
+        return false
+      }
+      match by {
+        Sizes -> true
+        Dates -> one.changed_ns == two.changed_ns
+        Contents -> one.same_file(two) or equal_bytes(a.raw(), b.raw())?
+      }
+    }
+  }
+}
+
+// ================================================================ copies of the same
+
+// Files with the same bytes, and more than one of them.
+type Equal {
+  size: Int
+  files: List[Entry]
+
+  // The bytes that are there more often than needed.
+  fn wasted(self) -> Int {
+    self.size * (self.files.len() - 1)
+  }
+}
+
+private type Sized {
+  entry: Entry
+  info: Info
+}
+
+// The largest first. Empty files aren't copies of anything, and two names for
+// one file (hard links) are one. Only files of the same size are read: first
+// their start, and those that begin the same, whole.
+fn equal_files(files: List[Entry]) -> List[Equal]! {
+  var sizes: Map[Int, List[Sized]] = {}
+  var seen: Map[String, Bool] = {}
+  for e in files {
+    let info = e.info_or_none()
+    if info.kind != disk.File or info.size == 0 {
+      continue
+    }
+    if info.links > 1 or e.is_link {
+      let key = "{info.disk} {info.number}"
+      if seen.has(key) {
+        continue
+      }
+      seen[key] = true
+    }
+    var list = sizes[info.size] ?? []
+    list.push(Sized(e, info))
+    sizes[info.size] = list
+  }
+  var out: List[Equal] = []
+  for size in sizes.keys() {
+    let list = sizes[size] ?? []
+    if list.len() < 2 {
+      continue
+    }
+    for some_ in by_key(list, true) {
+      for same in size <= START ? [some_] : by_key(some_, false) {
+        var entries: List[Entry] = []
+        for s in same {
+          entries.push(s.entry)
+        }
+        out.push(Equal(size, entries))
+      }
+    }
+  }
+  out.sort_with(fn(a, b) => a.size > b.size)
+  out
+}
+
+// So many bytes are looked at first.
+let START = 4_096
+
+// The groups of more than one with the same start, or the same bytes.
+private fn by_key(list: List[Sized], start: Bool) -> List[List[Sized]]! {
+  var groups: Map[String, List[Sized]] = {}
+  for s in list {
+    let key = key_of(s.entry.raw(), start) catch NotFound {
+      continue
+    }
+    var group = groups[key] ?? []
+    group.push(s)
+    groups[key] = group
+  }
+  var out: List[List[Sized]] = []
+  for key in groups.keys() {
+    let group = groups[key] ?? []
+    if group.len() > 1 {
+      out.push(group)
+    }
+  }
+  out
+}
+
+private fn key_of(path: Bytes, start: Bool) -> String! {
+  start ? disk.read(path, 0, START)?.hex() : sum(path)?
+}
+
+// SHA-256 of a whole file, a part at a time.
+private fn sum(path: Bytes) -> String! {
+  var h = crypto.hasher(crypto.Sha256)
+  var at = 0
+  while true {
+    let part = disk.read(path, at, disk.PART)
+    h.add(part)
+    at += part.len()
+    if part.len() < disk.PART {
+      break
+    }
+  }
+  h.done().hex()
+}

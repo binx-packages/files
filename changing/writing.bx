@@ -1,0 +1,92 @@
+/*
+  writing: a file that is there whole, or not at all.
+
+  The text goes to a file of another name in the same folder, down to the disk;
+  then that one takes the name, in one step. Whoever reads has the old file or the
+  new one, never half of it, also after a power cut.
+*/
+
+import crypto
+import fs
+import paths.paths
+import places.disk
+import places.modes
+
+type Writing {
+  // Waits until it's really on the disk: some milliseconds. Without it a power
+  // cut can bring back the old file, or an empty one.
+  sync: Bool = true
+
+  // The permissions, as "600" or "rw-------". "": those of the file that is
+  // replaced, and for a new one what the system gives.
+  permissions: String = ""
+
+  // Fails with Conflict when there is a file already.
+  only_new: Bool = false
+}
+
+// A name that nobody has, beside `path`.
+fn beside(path: Bytes) -> Bytes {
+  var at = path.len()
+  while at > 0 and path.byte(at - 1) != 47 {
+    at -= 1
+  }
+  path.slice(0, at) + ".{crypto.random_bytes(12).hex()}.tmp".to_bytes()
+}
+
+// The file itself, where a link leads to one: so the link stays a link.
+private fn target(path: Bytes) -> Bytes! {
+  let info = disk.info(path, false) catch NotFound {
+    return path
+  }
+  if info.kind != disk.Link {
+    return path
+  }
+  disk.real(path)
+}
+
+// Writes with `write`, which gets the new file open.
+fn replace(path: String, how: Writing, write: fn(fs.File) -> !) -> ! {
+  let real = target(path.to_bytes())
+  var mode = how.permissions == "" ? -1 : modes.read(how.permissions)?
+  if mode < 0 {
+    match disk.info(real, false) {
+      ok(old) -> mode = old.mode
+      err(_) -> {}
+    }
+  }
+  let new = beside(real)
+  let name = new.to_string() ?? ""
+  disk.write_new(new, "".to_bytes(), mode < 0 ? modes.ANYBODY : modes.OWNER_ONLY)
+  let done: ! = fill(name, real, mode, how, write)
+  done catch e {
+    disk.remove(new, false) catch _ {}
+    return e
+  }
+}
+
+private fn fill(new: String, real: Bytes, mode: Int, how: Writing, write: fn(fs.File) -> !) -> ! {
+  let file = fs.open_append(new)
+  let written: ! = write(file)
+  written catch e {
+    file.close() catch _ {}
+    return e
+  }
+  if how.sync {
+    file.sync()
+  }
+  file.close()
+  if mode >= 0 {
+    disk.set_mode(new.to_bytes(), mode)
+  }
+  let _ = disk.rename(new.to_bytes(), real, how.only_new)
+  if how.sync {
+    fs.sync(paths.folder(new))
+  }
+}
+
+fn write(path: String, data: Bytes, how: Writing) -> ! {
+  replace(path, how, fn(f) -> ! {
+    f.write_block(data)
+  })
+}

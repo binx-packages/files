@@ -1,0 +1,178 @@
+/*
+  paths: names of files as text. Nothing here looks at the disk.
+*/
+
+// The last part: "main.bx" of "src/main.bx". A `/` at the end doesn't count.
+fn name(path: String) -> String {
+  let end = without_end(path)
+  path.slice(slash_before(path, end) + 1, end)
+}
+
+// The folder it's in: "src" of "src/main.bx", "." of "main.bx", "/" of "/etc".
+fn folder(path: String) -> String {
+  let at = slash_before(path, without_end(path))
+  if at < 0 {
+    return path.starts_with("/") ? "/" : "."
+  }
+  let end = without_end(path.slice(0, at))
+  end == 0 ? "/" : path.slice(0, end)
+}
+
+// What comes after the last dot of the name: "gz" of "backup.tar.gz". "" when
+// there is none, and for ".env", whose dot is the start of the name.
+fn extension(path: String) -> String {
+  let own = name(path)
+  let at = dot(own)
+  at < 0 ? "" : own.slice(at + 1, own.len())
+}
+
+// The name without its extension: "backup.tar" of "backup.tar.gz".
+fn stem(path: String) -> String {
+  let own = name(path)
+  let at = dot(own)
+  at < 0 ? own : own.slice(0, at)
+}
+
+// The same path with another extension, or with none: "".
+fn with_extension(path: String, extension: String) -> String {
+  let end = without_end(path)
+  let at = dot(name(path))
+  let from = slash_before(path, end) + 1
+  let base = path.slice(0, at < 0 ? end : from + at)
+  extension == "" ? base : "{base}.{extension}"
+}
+
+// The parts with one `/` between them. A part that starts with `/` doesn't start
+// again from the top: join(["a", "/b"]) is "a/b".
+fn join(parts: List[String]) -> String {
+  var out: List[String] = []
+  for part in parts {
+    if part != "" {
+      out.push(part)
+    }
+  }
+  if out.len() == 0 {
+    return ""
+  }
+  clean(out.join("/"))
+}
+
+// The shortest text for the same path: "a//b/./c/.." is "a/b". Links aren't
+// looked at, so `..` after a link can be another folder on the disk.
+fn clean(path: String) -> String {
+  let top = path.starts_with("/")
+  var out: List[String] = []
+  for part in path.split("/") {
+    match part {
+      "", "." -> {}
+      ".." -> if (out.last() ?? "..") != ".." {
+        let _ = out.pop()
+      } else if not top {
+        out.push(part)
+      }
+      _ -> out.push(part)
+    }
+  }
+  let rest = out.join("/")
+  top ? "/{rest}" : (rest ?: ".")
+}
+
+// How to get from the folder `from` to `to`: relative("a/b", "a/c/d") is
+// "../c/d". Both start at the same place: fails when only one starts with `/`,
+// or when `from` has a `..` that can't be known.
+fn relative(from: String, to: String) -> String! {
+  let a = clean(from)
+  let b = clean(to)
+  if a.starts_with("/") != b.starts_with("/") {
+    return Invalid("there is no way from \"{from}\" to \"{to}\": only one of them starts at /")
+  }
+  let here = steps(a)
+  let there = steps(b)
+  var same = 0
+  while same < here.len() and same < there.len() and here[same] == there[same] {
+    same += 1
+  }
+  var out: List[String] = []
+  for step in here.slice(same, here.len()) {
+    if step == ".." {
+      return Invalid("there is no way from \"{from}\" to \"{to}\": the name of a folder above isn't known")
+    }
+    out.push("..")
+  }
+  for step in there.slice(same, there.len()) {
+    out.push(step)
+  }
+  out.join("/") ?: "."
+}
+
+private fn steps(path: String) -> List[String] {
+  var out: List[String] = []
+  for step in path.split("/") {
+    if step != "" and step != "." {
+      out.push(step)
+    }
+  }
+  out
+}
+
+// Whether `path` is `folder`, or somewhere in it, by their texts alone.
+fn is_in(path: String, folder: String) -> Bool {
+  let a = clean(path)
+  let b = clean(folder)
+  if b == "." {
+    return not a.starts_with("/") and a != ".." and not a.starts_with("../")
+  }
+  a == b or a.starts_with(b == "/" ? "/" : "{b}/")
+}
+
+private fn dot(name: String) -> Int {
+  var i = name.len() - 1
+  while i > 0 and name.byte(i) != 46 {
+    i -= 1
+  }
+  i > 0 and name != ".." ? i : -1
+}
+
+private fn without_end(path: String) -> Int {
+  var end = path.len()
+  while end > 0 and path.byte(end - 1) == 47 {
+    end -= 1
+  }
+  end
+}
+
+private fn slash_before(path: String, end: Int) -> Int {
+  var i = end - 1
+  while i >= 0 and path.byte(i) != 47 {
+    i -= 1
+  }
+  i
+}
+
+// A path as text for people: a byte that isn't UTF-8 becomes �.
+fn shown(path: Bytes) -> String {
+  match path.to_string() {
+    some(text) -> text
+    none -> {
+      var out: List[String] = []
+      var from = 0
+      while from < path.len() {
+        var letter = "�"
+        var size = 1
+        for n in 1..5 {
+          match path.slice(from, from + n > path.len() ? path.len() : from + n).to_string() {
+            some(s) -> {
+              letter = s
+              size = s.len()
+              break
+            }
+            none -> {}
+          }
+        }
+        out.push(letter)
+        from += size
+      }
+      out.join("")
+    }
+  }
+}

@@ -1,0 +1,101 @@
+/*
+  entry: one thing found in a folder: a file, a folder, a link.
+*/
+
+import places.disk.{Info, Kind}
+import paths.paths
+
+type Entry {
+  path: String // as it was asked for: "src/main.bx" when `src` was
+  kind: Kind   // when links are followed, that of what the link leads to
+  depth: Int   // 1: right in the folder that was asked for
+  start: Int   // where the path inside that folder starts
+  is_link: Bool = false // it's a link that was followed
+  bytes: Bytes? = none  // the path, when it isn't UTF-8 (`path` then has � in it)
+  known: Info? = none
+
+  // "main.bx"
+  fn name(self) -> String {
+    paths.name(self.path)
+  }
+
+  // "bx"; "" when there is none.
+  fn extension(self) -> String {
+    paths.extension(self.path)
+  }
+
+  // The folder it's in: "src".
+  fn folder(self) -> String {
+    paths.folder(self.path)
+  }
+
+  // The path inside the folder that was asked for: "main.bx".
+  fn relative(self) -> String {
+    self.path.slice(self.start, self.path.len())
+  }
+
+  fn is_file(self) -> Bool {
+    self.kind == disk.File
+  }
+
+  fn is_folder(self) -> Bool {
+    self.kind == disk.Folder
+  }
+
+  // The path as the disk has it: what a name that isn't UTF-8 needs.
+  fn raw(self) -> Bytes {
+    self.bytes ?? self.path.to_bytes()
+  }
+
+  // Its size, dates and permissions.
+  fn info(self) -> Info! {
+    match self.known {
+      some(info) -> info
+      none -> disk.info(self.raw(), self.is_link)
+    }
+  }
+
+  // The same, or one of nothing at all when it has gone.
+  fn info_or_none(self) -> Info {
+    self.info() ?? disk.nowhere()
+  }
+
+  // The size in bytes.
+  fn size(self) -> Int! {
+    self.info().size
+  }
+
+  // The whole file, whatever its name. `read` is for text, as `fs.read` is.
+  fn read(self) -> String! {
+    match disk.read_all(self.raw()).to_string() {
+      some(text) -> text
+      none -> Invalid("\"{self.path}\" isn't text (UTF-8): read it with read_bytes")
+    }
+  }
+
+  fn read_bytes(self) -> Bytes! {
+    disk.read_all(self.raw())
+  }
+
+  // Whether these bytes are somewhere in the file, however large it is.
+  fn contains(self, text: String) -> Bool! {
+    contains(self.raw(), text.to_bytes())
+  }
+}
+
+private fn contains(path: Bytes, what: Bytes) -> Bool! {
+  var from = 0
+  while true {
+    // Each part has the end of the one before it, where `what` may start.
+    let part = disk.read(path, from, disk.PART + what.len())
+    match part.find(what) {
+      some(_) -> return true
+      none -> {}
+    }
+    if part.len() < disk.PART + what.len() {
+      break
+    }
+    from += disk.PART
+  }
+  false
+}

@@ -1,0 +1,190 @@
+/*
+  .gitignore on a disk: the trees of tests/data/git.txt made for real, and what a
+  repository adds (the files above, its own excludes, somebody's excludes for all).
+*/
+
+import files
+import fs
+import git_test.{Tree}
+import helping
+import json
+
+// A search and the questions one by one both answer as git did.
+fn test_as_git_on_a_disk() -> ! {
+  var made = 0
+  for text in fs.read("tests/data/git.txt").trim().split("\n").slice(0, 250) {
+    let t: Tree = json.decode(text)
+    if clash(t) {
+      continue
+    }
+    made += 1
+    let d = helping.tree([".git/config=[core]\n\tignorecase = {t.any_case}"])
+    for pair in t.paths {
+      helping.add(d, [plain(pair[0])])
+    }
+    for source in t.ignore.keys() {
+      fs.make_dir("{d}/{plain(source)}")
+      fs.write_bytes("{d}/{plain(source)}/.gitignore", git_test.raw(t.ignore[source] ?? ""))
+    }
+
+    let found: Map[String, Bool] = present(files.find(d).hidden().gitignore().all())
+    let ignore = files.gitignore(d)
+    for pair in t.paths {
+      let path = plain(pair[0])
+
+      // "!d:3" is line 3 of the folder "!d", and "!:3" one of the top that keeps.
+      let ignored = pair[1] != "" and t.ignore.has(pair[1].slice(0, pair[1].find(":") ?? 0))
+      let name = path.ends_with("/") ? path.slice(0, path.len() - 1) : path
+      assert_eq("{path} {found.has(name)}", "{path} {not ignored}")
+      assert_eq("{path} {ignore.ignores(path)}", "{path} {ignored}")
+      let reason = match ignore.why(path)? {
+        some(r) -> "{r.keeps ? "!" : ""}{r.file.slice(d.len() + 1, r.file.len() - 10)}:{r.line}"
+        none -> ""
+      }
+      assert_eq(reason.replace("/:", ":"), plain(pair[1]))
+    }
+  }
+  assert(made > 100)
+}
+
+fn present(list: List[files.Entry]) -> Map[String, Bool] {
+  var out: Map[String, Bool] = {}
+  for e in list {
+    out[e.relative()] = true
+  }
+  out
+}
+
+fn plain(text: String) -> String {
+  git_test.raw(text).to_string() ?? panic("not text")
+}
+
+// Two names that are one where capitals don't count (macOS).
+fn clash(t: Tree) -> Bool {
+  var seen: Map[String, String] = {}
+  for pair in t.paths {
+    var path = ""
+    for part in pair[0].split("/") {
+      path = "{path}/{part}"
+      if (seen[path.lower()] ?? path) != path {
+        return true
+      }
+      seen[path.lower()] = path
+    }
+  }
+  for source in t.ignore.keys() {
+    if (seen["/{source.lower()}"] ?? "/{source}") != "/{source}" {
+      return true
+    }
+  }
+  false
+}
+
+fn test_the_folders_above_count() -> ! {
+  let d = helping.tree(
+    [
+      ".git/info/exclude=*.secret\n",
+      ".gitignore=*.log\n/app/tmp\n",
+      "app/.gitignore=!keep.log\n",
+      "app/a.log",
+      "app/keep.log",
+      "app/a.secret",
+      "app/tmp/x",
+      "app/src/main.bx",
+      "app/src/b.log"
+    ]
+  )
+  assert_eq(helping.inside(files.find("{d}/app").gitignore().files().all()), ["keep.log", "src/main.bx"])
+  let g = files.gitignore("{d}/app/")
+  assert(g.ignores("a.log"))
+  assert(not g.ignores("keep.log"))
+  assert(g.ignores("tmp"))
+  assert(g.ignores("a.secret"))
+  assert(g.ignores("not/there/yet.log"))
+  assert(not g.ignores("src"))
+  for path in ["", ".", "../x", "a//b", "/a"] {
+    assert(helping.is_about(g.ignores(path), "inside the folder"), path)
+  }
+}
+
+fn test_without_a_repository() -> ! {
+  let d = helping.tree([".gitignore=*.log\n", "a.log", "b", "x/.gitignore=b\n", "x/b", "x/c"])
+  assert_eq(helping.inside(files.find(d).gitignore().files().all()), ["b", "x/c"])
+  let g = files.gitignore(d)
+  assert(g.ignores("a.log") and g.ignores("x/b") and not g.ignores("b"))
+  assert_eq(files.find(d).files().count(), 4)
+}
+
+fn test_a_repository_inside() -> ! {
+  let d = helping.tree(
+    [
+      ".git/HEAD",
+      ".gitignore=*.log\n",
+      "lib/.git/info/exclude=own\n",
+      "lib/a.log",
+      "lib/own",
+      "lib/.gitignore=x\n",
+      "lib/x",
+      "a.log"
+    ]
+  )
+  assert_eq(helping.inside(files.find(d).gitignore().files().all()), ["lib/a.log"])
+  let g = files.gitignore(d)
+  assert(not g.ignores("lib/a.log"))
+  assert(g.ignores("lib/own") and g.ignores("lib/x") and g.ignores("a.log"))
+}
+
+fn test_what_somebody_ignores_everywhere() -> ! {
+  let d = helping.tree(
+    [
+      "home/.gitconfig=[core]\n\texcludesfile = \"~/my ignores\"\n[other]\n\texcludesfile = no\n",
+      "home/my ignores=*.swp\n.DS_Store\n",
+      "code/.git/HEAD",
+      "code/.gitignore=!b.swp\n",
+      "code/a.swp",
+      "code/b.swp",
+      "code/c",
+      "other/.config/git/ignore=c\n",
+      "full/.config/git/config=[core]\n\texcludesfile = /no/such/file\n"
+    ]
+  )
+  assert_eq(files.find("{d}/code").files().gitignore().count(), 3)
+  assert_eq(helping.inside(files.find("{d}/code").files().gitignore_of("{d}/home").all()), ["b.swp", "c"])
+  assert_eq(helping.inside(files.find("{d}/code").files().gitignore_of("{d}/other").all()), ["a.swp", "b.swp"])
+  assert_eq(files.find("{d}/code").files().gitignore_of("{d}/full").count(), 3)
+  helping.add(d, ["code/in/x.swp", "code/in/b.swp"])
+  assert_eq(helping.inside(files.find("{d}/code/in").gitignore_of("{d}/home").all()), ["b.swp"])
+  let g = files.gitignore_of("{d}/code", "{d}/home")
+  assert(g.ignores("a.swp") and not g.ignores("b.swp"))
+}
+
+fn test_other_files_and_lines() -> ! {
+  let d = helping.tree([".dockerignore=*.md\n", "a.md", "b.tmp", "c", "x/.dockerignore=!d.md\nc\n", "x/d.md", "x/c", "rules=x/\n"])
+  let f = files.find(d).files()
+  assert_eq(helping.inside(f.ignore_file(".dockerignore").all()), ["b.tmp", "c", "rules", "x/d.md"])
+  assert_eq(helping.inside(f.ignore_from("{d}/rules").all()), ["a.md", "b.tmp", "c", "rules"])
+  assert_eq(helping.inside(f.ignore("*.tmp\nc").all()), ["a.md", "rules", "x/d.md"])
+
+  // Lines go before the files.
+  assert_eq(helping.inside(f.ignore_file(".dockerignore").ignore("!a.md\nx").all()), ["a.md", "b.tmp", "c", "rules"])
+  assert(helping.is_about(f.ignore_from("{d}/nothing").all(), "no such file"))
+  assert(helping.is_about(f.ignore_file(".dockerignore").largest_ignore_file(4).all(), "files with rules can have 4"))
+
+  // Several cores keep to the same rules.
+  let g = f.hidden().ignore_file(".dockerignore")
+  assert_eq(g.cores(3).paths(), g.paths())
+  let deep = files.find(".").gitignore()
+  assert_eq(deep.cores(4).paths(), deep.paths())
+}
+
+fn test_files_that_are_not_rules() -> ! {
+  // Git doesn't follow a link here, and a folder has no rules.
+  let d = helping.tree([".git/HEAD", "all=*\n", ".gitignore->all", "x/.gitignore/", "x/a", "b"])
+  assert_eq(helping.inside(files.find(d).files().gitignore().all()), ["all", "b", "x/a"])
+  let large = helping.tree([".git/HEAD", ".gitignore={"# note\n".repeat(200_000)}", "a", "x/a"])
+  assert(helping.is_about(files.gitignore(large), "files with rules can have"))
+  assert(helping.is_about(files.find(large).gitignore().all(), "files with rules can have"))
+  assert(helping.is_about(files.find("{large}/x").gitignore().all(), "files with rules can have"))
+  assert(helping.is_about(files.gitignore("/no/such"), "no such file"))
+  assert_eq(files.find(large).gitignore().largest_ignore_file(2_000_000).files().count(), 2)
+}
