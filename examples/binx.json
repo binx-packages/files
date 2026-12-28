@@ -1,0 +1,9 @@
+{
+  "name": "files_examples",
+  "dependencies": {
+    "files": ".."
+  },
+  "permissions": {
+    "files": ["files", "c"]
+  }
+}

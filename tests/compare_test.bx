@@ -102,3 +102,25 @@ fn test_equal_files() -> ! {
   fs.write_bytes("{d}/m2", start.repeat(900).to_bytes())
   assert_eq(files.equal_files(d)[0].size, 4_500_000)
 }
+
+// What a whole folder says of its files is what each file says.
+fn test_a_folder_says_the_same_as_each_file() -> ! {
+  let d = helping.tree(["a=12345", "large={"x".repeat(100_000)}", "empty", "folder/in=1", "l->a", ".h=1"])
+  files.hard_link("{d}/a", "{d}/again")
+  files.set_permissions("{d}/a", "640")
+  files.set_changed("{d}/large", time.utc_moment(-1_500_000_001))
+  let all = files.find(d).hidden().at_most(1_000_000).all()
+  assert_eq(all.len(), 6)
+  for e in all {
+    match e.known {
+      some(i) -> assert_eq(i, files.info(e.path)?)
+      none -> assert(false, e.path)
+    }
+  }
+  for e in files.find(d).hidden().sort("size").all() {
+    match e.known {
+      some(i) -> assert_eq(i, files.link_info(e.path)?)
+      none -> assert(false, e.path)
+    }
+  }
+}

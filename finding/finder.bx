@@ -388,6 +388,9 @@ type Finder {
   }
 
   fn count(self) -> Int! {
+    if self.set.goes_together() {
+      return self.all()?.len()
+    }
     var w = self.walk()
     var n = 0
     while true {
@@ -422,7 +425,17 @@ type Finder {
 
   // How much it is, all together.
   fn weigh(self) -> Weight! {
-    let out = weighing.weigh(self.walk())
+    // Asked for while each folder is open, and on all the cores.
+    var set = self.set
+    set.weighs = true
+    let own = Finder(self.roots, set)
+    var out = Weight()
+    if set.goes_together() {
+      let found = own.found()
+      out = weighing.all(found.entries, found.problems)
+    } else {
+      out = weighing.weigh(own.walk())
+    }
     self.check(out.problems)
     out
   }

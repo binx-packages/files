@@ -148,6 +148,35 @@ fn test_a_thousand() -> ! {
   assert_eq(all.which("nothing"), [])
 }
 
+// Too many for one table are kept apart by how they end, and answer as each does.
+fn test_many_that_end_alike() -> ! {
+  var texts: List[String] = ["docs/**", "*", "a.*", "*.tar.gz", "*.\{gz,js\}", ".js", "x[.]js", "*\\.js", "**/.js", "*."]
+  for i in 0..300 {
+    texts.push("src{i}/*{i}*/**/x?.\{js,css\}")
+    texts.push("lib{i}/**/*{i}?.js")
+    texts.push("*{i}.JS")
+  }
+  let paths = ["docs/a.js", "a.js", "a.tar.gz", ".js", "x.js", "q/.js", "a.", "src7/a7b/x1.js", "src7/a7b/c/x1.css", "lib12/a/912x.js", "299.JS", "299.js", "a", "", "docs/a", "a.b/c"]
+  for how in [files.Matching(), files.Matching(any_case: true), files.Matching(star_crosses_folders: true)] {
+    let all = files.patterns_with(texts, how)
+    var each: List[files.Pattern] = []
+    for text in texts {
+      each.push(files.pattern_with(text, how))
+    }
+    for path in paths {
+      var which: List[Int] = []
+      for i in 0..each.len() {
+        if each[i].matches(path) {
+          which.push(i)
+        }
+      }
+      assert_eq(all.which(path), which)
+      assert_eq(all.matches(path), which.len() > 0)
+    }
+    assert(all.could_be_in("src7"))
+  }
+}
+
 // Without a table, for patterns that would need one too large.
 fn test_without_a_table() -> ! {
   let small = files.Matching(table: 0)

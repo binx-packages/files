@@ -275,6 +275,7 @@ static void add_info(text *t, const struct stat *s) {
 typedef struct {
     char *name;
     char kind; /* or 0 when the folder doesn't say */
+    struct stat *known;
 } item;
 
 static int by_name(const void *a, const void *b) {
@@ -286,6 +287,90 @@ static int by_name(const void *a, const void *b) {
 #define INFO 4   /* size, dates, permissions of each */
 #define NO_LINK 8 /* fail when the folder itself is a link */
 
+#ifdef __APPLE__
+#include <sys/attr.h>
+#include <sys/vnode.h>
+
+static void take(char **from, void *to, size_t len) {
+    memcpy(to, *from, len);
+    *from += len;
+}
+
+/* Names, with what is known of each file, in one call for hundreds of them: about
+   a third quicker than a question for each. Only for plain files: of a folder it
+   says what is under another disk, and not that disk. False when this disk can't,
+   and then nothing was read. */
+static bool list_known(int fd, text *names, text *known, size_t *count) {
+    struct attrlist want = {
+        .bitmapcount = ATTR_BIT_MAP_COUNT,
+        .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME |
+                      ATTR_CMN_ACCTIME | ATTR_CMN_OWNERID | ATTR_CMN_GRPID | ATTR_CMN_ACCESSMASK | ATTR_CMN_FILEID,
+        .fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH,
+    };
+    size_t room = 64 * 1024;
+    char *some = malloc(room);
+    int n = 0;
+    while (some && (n = getattrlistbulk(fd, &want, some, room, 0)) > 0) {
+        char *next = some;
+        while (n-- > 0) {
+            char *at = next;
+            uint32_t len;
+            attribute_set_t given;
+            take(&at, &len, sizeof len);
+            next += len;
+            take(&at, &given, sizeof given);
+            if (!(given.commonattr & ATTR_CMN_NAME)) continue;
+            attrreference_t name;
+            char *start = at;
+            take(&at, &name, sizeof name);
+            start += name.attr_dataoffset;
+
+            /* The rest is there for a file, or it's asked again below. */
+            struct stat s = {0};
+            char kind = 0;
+            if ((given.commonattr & want.commonattr) == want.commonattr &&
+                (given.fileattr & want.fileattr) == want.fileattr) {
+                fsobj_type_t type;
+                take(&at, &s.st_dev, sizeof s.st_dev);
+                take(&at, &type, sizeof type);
+                take(&at, &s.st_mtimespec, sizeof(struct timespec));
+                take(&at, &s.st_atimespec, sizeof(struct timespec));
+                take(&at, &s.st_uid, sizeof s.st_uid);
+                take(&at, &s.st_gid, sizeof s.st_gid);
+                uint32_t mode, links;
+                take(&at, &mode, sizeof mode);
+                take(&at, &s.st_ino, sizeof(uint64_t));
+                take(&at, &links, sizeof links);
+                off_t taken;
+                take(&at, &taken, sizeof taken);
+                take(&at, &s.st_size, sizeof s.st_size);
+                s.st_mode = (mode_t)((mode & 07777) | S_IFREG);
+                s.st_nlink = (nlink_t)links;
+                s.st_blocks = taken / 512;
+                if (type == VREG) kind = 'f';
+            }
+            add(names, &kind, 1);
+            add(names, start, strlen(start) + 1);
+            add(known, (char *)&s, sizeof s);
+            ++*count;
+        }
+    }
+    int code = errno;
+    free(some);
+    errno = code;
+    return some && n == 0;
+}
+#endif
+
+/* Closing a DIR closes its fd too. */
+static void shut(DIR *dir, int fd) {
+    if (dir) {
+        closedir(dir);
+    } else {
+        close(fd);
+    }
+}
+
 binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
     place p;
     if (!enter(&p, path)) return failed(errno);
@@ -293,20 +378,30 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
     int code = errno;
     leave(&p);
     if (fd < 0) return failed(code);
-    struct stat own;
-    DIR *dir = fstat(fd, &own) == 0 ? fdopendir(fd) : NULL;
-    if (!dir) {
+    struct stat own = {0};
+    if (flags & FOLLOW && fstat(fd, &own) != 0) {
         code = errno;
         close(fd);
         return failed(code);
     }
 
     /* The names, one after the other, then where each starts. */
-    text names = {0};
+    text names = {0}, known = {0};
     size_t count = 0;
+    bool all = false;
+#ifdef __APPLE__
+    all = flags & INFO && list_known(fd, &names, &known, &count);
+#endif
+    DIR *dir = NULL;
+    if (!all && (count > 0 || !(dir = fdopendir(fd)))) {
+        code = errno;
+        free(names.data);
+        free(known.data);
+        close(fd);
+        return failed(code);
+    }
     struct dirent *e;
-    code = 0;
-    while (errno = 0, (e = readdir(dir))) {
+    while (errno = 0, !all && (e = readdir(dir))) {
         const char *n = e->d_name;
         if (n[0] == '.' && (n[1] == 0 || (n[1] == '.' && n[2] == 0))) continue;
         char kind = e->d_type == DT_REG ? 'f' : e->d_type == DT_DIR ? 'd' : e->d_type == DT_LNK ? 'l' : e->d_type == DT_UNKNOWN ? 0 : 'o';
@@ -316,16 +411,18 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
     }
     code = errno;
     item *items = NULL;
-    if (code == 0 && (names.full || !(items = malloc((count + 1) * sizeof *items)))) code = ENOMEM;
+    if (code == 0 && (names.full || known.full || !(items = malloc((count + 1) * sizeof *items)))) code = ENOMEM;
     if (code != 0) {
         free(names.data);
-        closedir(dir);
+        free(known.data);
+        shut(dir, fd);
         return failed(code);
     }
     char *at = names.data;
     for (size_t i = 0; i < count; i++) {
         items[i].kind = at[0];
         items[i].name = at + 1;
+        items[i].known = all && at[0] == 'f' ? (struct stat *)known.data + i : NULL;
         at += strlen(at + 1) + 2;
     }
     if (flags & SORTED) qsort(items, count, sizeof *items, by_name);
@@ -340,9 +437,12 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
         char kind = items[i].kind;
         char target = '-';
         bool info = false;
-        if (kind == 0 || flags & INFO) {
+        if (items[i].known) {
+            s = *items[i].known;
+            info = true;
+        } else if (kind == 0 || flags & INFO) {
             /* A file that has just gone is left out, as if it was never there. */
-            if (fstatat(dirfd(dir), items[i].name, &s, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (fstatat(fd, items[i].name, &s, AT_SYMLINK_NOFOLLOW) != 0) {
                 if (errno == ENOENT) continue;
                 if (kind == 0) kind = 'o';
             } else {
@@ -352,7 +452,7 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
         }
         if (kind == 'l' && flags & FOLLOW) {
             target = 'x';
-            if (fstatat(dirfd(dir), items[i].name, &s, 0) == 0) {
+            if (fstatat(fd, items[i].name, &s, 0) == 0) {
                 target = kind_of(s.st_mode);
                 info = true;
             }
@@ -393,7 +493,8 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
     }
     free(items);
     free(names.data);
-    closedir(dir);
+    free(known.data);
+    shut(dir, fd);
     return answer(&out);
 }
 

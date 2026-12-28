@@ -19,7 +19,7 @@ type Pattern {
 
   // Whether the whole path matches: `*.bx` is main.bx, and not src/main.bx.
   fn matches(self, path: String) -> Bool {
-    self.machine.matches(path.to_bytes(), 0)
+    self.machine.matches(path)
   }
 
   // Whether something inside this folder could match: to look at a disk only
@@ -76,26 +76,48 @@ fn unescaped(text: String, how: Matching) -> String {
 type Patterns {
   texts: List[String]
   how: Matching
-  machines: List[Machine]
+
+  // One for all of them when its table isn't too large. Else those that end as
+  // ".bx" are apart, by that ending: a path is asked about its own, and `others`.
+  others: List[Machine]
+  by_ending: Map[String, List[Machine]]
+  all: List[Machine]
 
   // Whether one of them matches the whole path.
   fn matches(self, path: String) -> Bool {
-    let bytes = path.to_bytes()
-    for m in self.machines {
-      if m.matches(bytes, 0) {
+    for m in self.others {
+      if m.matches(path) {
+        return true
+      }
+    }
+    for m in self.of_its_ending(path) {
+      if m.matches(path) {
         return true
       }
     }
     false
   }
 
+  private fn of_its_ending(self, path: String) -> List[Machine] {
+    if self.by_ending.len() == 0 {
+      return []
+    }
+    var i = path.len() - 1
+    while i > 0 and path.byte(i) != 46 {
+      i -= 1
+    }
+    i < 0 ? [] : self.by_ending[path.slice(i, path.len())] ?? []
+  }
+
   // The places in the list, from 0, of all that match, in order.
   fn which(self, path: String) -> List[Int] {
     let bytes = path.to_bytes()
     var out: List[Int] = []
-    for m in self.machines {
-      for id in m.all(bytes, 0) {
-        out.push(id)
+    for list in [self.others, self.of_its_ending(path)] {
+      for m in list {
+        for id in m.all(bytes, 0) {
+          out.push(id)
+        }
       }
     }
     out.sort()
@@ -104,7 +126,7 @@ type Patterns {
 
   fn could_be_in(self, folder: String) -> Bool {
     let bytes = "{folder}/".to_bytes()
-    for m in self.machines {
+    for m in self.all {
       if m.goes_on(bytes, 0) {
         return true
       }
@@ -118,5 +140,29 @@ fn patterns(texts: List[String], how: Matching) -> Patterns! {
   for text in texts {
     lines.push(reading.Line(lines.len(), reading.parts(text, how), how))
   }
-  Patterns(texts, how, reading.machines(lines, how.table))
+  let together = reading.machines(lines, how.table, 0)
+  if lines.len() < 2 or together[0].table.len() > 0 {
+    return Patterns(texts, how, together, {}, together)
+  }
+
+  var groups: Map[String, List[reading.Line]] = {}
+  for line in lines {
+    let end = how.any_case ? "" : reading.ending(line.parts)
+    var group = groups[end] ?? []
+    group.push(line)
+    groups[end] = group
+  }
+  var out = Patterns(texts, how, [], {}, [])
+  for end in groups.keys() {
+    let own = reading.machines(groups[end] ?? [], how.table, reading.TRIES)
+    if end == "" {
+      out.others = own
+    } else {
+      out.by_ending[end] = own
+    }
+    for m in own {
+      out.all.push(m)
+    }
+  }
+  out
 }

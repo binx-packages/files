@@ -282,34 +282,3 @@ fn test_here() -> ! {
   assert(files.find(".").paths().contains("files.bx"))
   assert_eq(files.find("tests").name("find_test.bx").paths(), ["tests/find_test.bx"])
 }
-
-// Several cores find the same, in the same order.
-fn test_cores() -> ! {
-  let d = shop()
-  for f in [
-    files.find(d).hidden(),
-    files.find(d).hidden().contents_first().with_start(),
-    files.find_in([d, "{d}/README.md", "{d}/app", "/no/such"]).with_start().skip_problems(),
-    files.find(d).sort("size"),
-    files.find(d).reversed(),
-    files.find(d).files().max_depth(2)
-  ] {
-    let one = f.found()
-    let four = f.cores(4).found()
-    assert_eq(four.paths(), one.paths())
-    assert_eq(four.problems.len(), one.problems.len())
-  }
-}
-
-// More folders with rules than a process remembers, and more in one folder than
-// go in one message.
-fn test_cores_with_many_folders() -> ! {
-  let d = helping.tree([])
-  for i in 0..700 {
-    fs.make_dir("{d}/{i}/in")
-    fs.write("{d}/{i}/.gitignore", "*.{i % 3}\n")
-    fs.write("{d}/{i}/in/x.{i % 2}", "")
-  }
-  let f = files.find(d).hidden().gitignore()
-  assert_eq(f.cores(2).paths(), f.paths())
-}

@@ -21,6 +21,16 @@ fn test_ignores() {
   assert(not r.ignores("main.bx"))
 }
 
+// Without a table, for a file that would need one too large.
+fn test_without_a_table() {
+  let r = rules.read("*.log\n!keep.log\n/build/\nold/\n".to_bytes(), false, 0)
+  assert(r.ignores("x/y/a.log"))
+  assert(not r.ignores("x/keep.log"))
+  assert(r.ignores("a/old/x"))
+  assert(r.ignores("build/x"))
+  assert(not r.ignores("a/build/x"))
+}
+
 fn test_lines_that_match_nothing() {
   for line in ["[a", "[[:alpha", "[a-", "[a-\\", "[a\\", "[[:nope:]]", "a\\", "/", "!"] {
     let r = files.rules("{line}\n")
@@ -73,7 +83,7 @@ fn test_long_paths_and_many_rules_are_quick() {
 }
 
 // The same answers from the graph, for rules that would need too large a table.
-fn test_without_a_table() {
+fn test_rules_too_large_for_a_table() {
   let r = rules.read("/x/*b\n/x/ab\n!/x/abb\n".to_bytes(), false, 0)
   assert(r.ignores("x/ab/deep/file"))
   assert(not r.ignores("x/abb/deep/file"))
@@ -84,8 +94,6 @@ fn test_without_a_table() {
 fn test_a_line_that_is_not_text() {
   let r = rules.read(helping.bytes([42, 0xFF, 10, 97]), false, 0)
   assert_eq(r.list[0].text, "*�")
-  match r.decides(helping.bytes([98, 0xFF]), false) {
-    some(rule) -> assert_eq(rule.line, 1)
-    none -> assert(false)
-  }
+  assert_eq(r.last(helping.bytes([98, 0xFF]), 0, 0, false), 1)
+  assert_eq(r.last(helping.bytes([98, 0xFE]), 0, 0, false), 0)
 }

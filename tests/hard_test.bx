@@ -219,16 +219,14 @@ fn test_gone_or_shut_meanwhile() -> ! {
     true
   }
   assert_eq(f.name("a").filter(gone).contains("x").count(), 0)
-  assert_eq(f.name("b").filter(gone).weigh().files, 0)
+
+  // Its size came with the name, in one look at the folder.
+  assert_eq(f.name("b").filter(gone).weigh().bytes, 1)
   assert_eq(files.find("{d}/list").files().filter(gone).with_start().count(), 1)
   assert_eq(files.find("{d}/list").with_start().filter(gone).found().problems.len(), 1)
 
-  let shut = fn(e: files.Entry) -> Bool {
-    files.set_permissions(files.folder(e.path), "000") catch _ {}
-    true
-  }
-  let weight = helping.why(files.find("{d}/in").filter(shut).weigh())
   files.set_permissions("{d}/in", "444")
+  let weight = helping.why(files.find("{d}/in").weigh())
   let sorted = files.find("{d}/in").sort("size").count()
   files.set_permissions("{d}/in", "555")
   let removed = helping.why(files.find("{d}/in").remove())

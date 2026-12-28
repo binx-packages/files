@@ -374,6 +374,16 @@ fn run(text: Bytes, from: Int, table: List[Int]) -> Int {
   table[s]
 }
 
+// The same for a text that is a String: turning it into Bytes takes about as long
+// as this.
+fn run_text(text: String, table: List[Int]) -> Int {
+  var s = ROWS
+  for i in 0..text.len() {
+    s = table[s + table[text.byte(i)]]
+  }
+  table[s]
+}
+
 // The last pattern for each folder on the way: one number for each `/` in the
 // text, as if it ended there. In one go, however many there are.
 fn run_folders(text: Bytes, table: List[Int]) -> List[Int] {
@@ -386,6 +396,23 @@ fn run_folders(text: Bytes, table: List[Int]) -> List[Int] {
       out.push(end == 0 ? 0 : table[end + 2])
     }
     s = table[s + table[b]]
+  }
+  out
+}
+
+// The same for patterns of names: each part of the path is asked about alone.
+fn run_names(text: Bytes, table: List[Int]) -> List[Int] {
+  var out: List[Int] = []
+  var s = ROWS
+  for i in 0..text.len() {
+    let b = text.byte(i)
+    if b == 47 {
+      let end = table[s] >> 1
+      out.push(end == 0 ? 0 : table[end + 2])
+      s = ROWS
+    } else {
+      s = table[s + table[b]]
+    }
   }
   out
 }
@@ -507,11 +534,11 @@ type Machine {
   start: Int
   table: List[Int]
 
-  fn matches(self, text: Bytes, from: Int) -> Bool {
+  fn matches(self, text: String) -> Bool {
     if self.table.len() > 0 {
-      return run(text, from, self.table) > 1
+      return run_text(text, self.table) > 1
     }
-    follow(text, from, self.nodes, self.sets, self.start, false)[1] > 0
+    follow(text.to_bytes(), 0, self.nodes, self.sets, self.start, false)[1] > 0
   }
 
   // Whether something longer than `text` could match.
@@ -541,6 +568,22 @@ type Machine {
       return run_folders(text, self.table)
     }
     follow(text, 0, self.nodes, self.sets, self.start, true)
+  }
+
+  // The same for patterns of names.
+  fn names(self, text: Bytes) -> List[Int] {
+    if self.table.len() > 0 {
+      return run_names(text, self.table)
+    }
+    var out: List[Int] = []
+    var from = 0
+    for i in 0..text.len() {
+      if text.byte(i) == 47 {
+        out.push(self.last(text.slice(from, i), 0, true))
+        from = i + 1
+      }
+    }
+    out
   }
 
   // The number of every pattern that matches, in no order.

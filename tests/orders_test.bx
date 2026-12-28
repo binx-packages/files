@@ -1,0 +1,73 @@
+/*
+  Searches and copies on several cores: `binx test tests/orders_test.bx --seeds
+  100` runs them with their processes in a hundred other orders.
+*/
+
+import files
+import fs
+import helping
+import shared
+
+// Several cores find the same, in the same order.
+fn test_searches() -> ! {
+  let d = helping.tree(
+    [
+      "app/main.bx=fn main()",
+      "app/Models/Order.bx=type Order",
+      "app/Models/order10.bx=order ten",
+      "public/build/app.js=js",
+      "vendor/lib/lib.bx=lib",
+      ".env=SECRET",
+      "README.md=# Laval",
+      "empty/"
+    ]
+  )
+  for f in [
+    files.find(d).hidden(),
+    files.find(d).hidden().contents_first().with_start(),
+    files.find_in([d, "{d}/README.md", "{d}/app", "/no/such"]).with_start().skip_problems(),
+    files.find(d).sort("size"),
+    files.find(d).reversed(),
+    files.find(d).files().max_depth(2)
+  ] {
+    let one = f.found()
+    let four = f.cores(4).found()
+    assert_eq(f.cores(4).skip_problems().count(), one.entries.len())
+    assert_eq(f.cores(4).skip_problems().weigh(), f.skip_problems().weigh())
+    assert_eq(four.paths(), one.paths())
+    assert_eq(four.problems.len(), one.problems.len())
+  }
+}
+
+// More folders with rules than a process remembers, and more in one folder than
+// go in one message.
+fn test_many_folders() -> ! {
+  let d = helping.tree([])
+  for i in 0..700 {
+    fs.make_dir("{d}/{i}/in")
+    fs.write("{d}/{i}/.gitignore", "*.{i % 3}\n")
+    fs.write("{d}/{i}/in/x.{i % 2}", "")
+  }
+  let f = files.find(d).hidden().gitignore()
+  assert_eq(f.cores(2).paths(), f.paths())
+}
+
+// Many at once copy the same, and say the same.
+fn test_copies() -> ! {
+  let d = fs.temp_dir()
+  for i in 0..300 {
+    fs.make_dir("{d}/from/{i % 17}/{i % 5}")
+    fs.write("{d}/from/{i % 17}/{i % 5}/{i}", "file {i}")
+  }
+  let done: shared.Table[Int, Int] = shared.table()
+  let c = files.copying("{d}/from", "{d}/to").cores(4).progress(fn(p) {
+    done.put(p.files, 1)
+    true
+  })
+  assert_eq(c.run().files, 300)
+  assert_eq(done.len(), 300)
+  assert(files.compare("{d}/from", "{d}/to").is_same())
+  assert(helping.is_about(c.existing("fail").run(), "exists already"))
+  assert_eq(files.moving("{d}/from", "{d}/to").cores(4).run().files, 300)
+  assert(not fs.exists("{d}/from"))
+}

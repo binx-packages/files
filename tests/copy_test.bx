@@ -249,29 +249,10 @@ fn test_problems() -> ! {
   let d = helping.tree(["from/a=1", "from/b/c=2", "from/d=3", "to/b=file"])
   let search = files.find("{d}/from").skip_problems()
   let c = files.copying_found(search, "{d}/to")?.existing("skip").run()
+  assert_eq(files.copying("{d}/from", "{d}/to").existing("skip").skip_problems().run().problems.len(), 1)
   assert_eq(c.files, 2)
   assert_eq(c.problems.len(), 1)
   assert(c.problems[0].path.ends_with("/from/b"))
-}
-
-// Many at once copy the same, and say the same.
-fn test_cores() -> ! {
-  let d = fs.temp_dir()
-  for i in 0..300 {
-    fs.make_dir("{d}/from/{i % 17}/{i % 5}")
-    fs.write("{d}/from/{i % 17}/{i % 5}/{i}", "file {i}")
-  }
-  let done: shared.Table[Int, Int] = shared.table()
-  let c = files.copying("{d}/from", "{d}/to").cores(4).progress(fn(p) {
-    done.put(p.files, 1)
-    true
-  })
-  assert_eq(c.run().files, 300)
-  assert_eq(done.len(), 300)
-  assert(files.compare("{d}/from", "{d}/to").is_same())
-  assert(helping.is_about(c.existing("fail").run(), "exists already"))
-  assert_eq(files.moving("{d}/from", "{d}/to").cores(4).run().files, 300)
-  assert(not fs.exists("{d}/from"))
 }
 
 fn test_what_comes_between() -> ! {

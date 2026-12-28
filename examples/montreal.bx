@@ -1,0 +1,67 @@
+/*
+  A bakery in Montreal keeps its orders and photos in a folder. This program
+  makes that folder, and looks after it:
+
+    cd examples && binx run montreal.bx
+*/
+
+import files
+import fs
+import time
+
+fn main() -> ! {
+  let shop = "{fs.temp_dir()}/bakery"
+  open_the_shop(shop)
+
+  // What is there
+  print("Orders of Laval:")
+  for order in files.find("{shop}/orders").name("*.txt").contains("Laval").all() {
+    print("  {order.relative()}, {order.size()} bytes")
+  }
+
+  // The two largest files, without what .gitignore leaves out
+  let largest = files.find(shop).files().gitignore().sort("size").reversed().take(2)
+  print("The largest: {names(largest.all()).join(", ")}")
+
+  // Photos, with one pattern
+  let photos = files.glob("{shop}/photos/**/*.\{jpg,png\}")
+  print("{photos.len()} photos")
+
+  // A copy of everything but the photos that are the same
+  let done = files.copying(shop, "{shop}-copy").existing("older").run()
+  print("Copied {done.files} files, {done.bytes} bytes")
+  print("The same: {files.compare(shop, "{shop}-copy").is_same()}")
+  for group in files.equal_files("{shop}/photos") {
+    print("Twice there: {names(group.files).join(" and ")}, {group.wasted()} bytes too many")
+  }
+
+  // The list of prices: whole, or not at all
+  files.write("{shop}/prices.txt", "Bagel 1.25\nTourtiere 18.00\n")
+
+  // What is older than a month goes
+  let old = files.find("{shop}/orders").files().changed_before(time.now().add_days(-30))
+  print("Removed {old.remove()} old order")
+}
+
+fn names(list: List[files.Entry]) -> List[String] {
+  var out: List[String] = []
+  for e in list {
+    out.push(e.relative())
+  }
+  out
+}
+
+fn open_the_shop(shop: String) -> ! {
+  for folder in ["orders/2026-11", "orders/2026-12", "photos/bagels"] {
+    fs.make_dir("{shop}/{folder}")
+  }
+  fs.write("{shop}/.gitignore", "*.log\n")
+  fs.write("{shop}/till.log", "opened\n".repeat(500))
+  fs.write("{shop}/orders/2026-11/1.txt", "12 bagels, Laval\n")
+  fs.write("{shop}/orders/2026-12/2.txt", "1 tourtiere, Montreal\n")
+  fs.write("{shop}/orders/2026-12/3.txt", "24 bagels, Laval, before noon\n")
+  fs.write("{shop}/photos/oven.jpg", "o".repeat(4_000))
+  fs.write("{shop}/photos/bagels/sesame.png", "s".repeat(900))
+  fs.write("{shop}/photos/bagels/again.png", "s".repeat(900))
+  files.set_changed("{shop}/orders/2026-11/1.txt", time.now().add_days(-40))
+}

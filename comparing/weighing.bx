@@ -4,6 +4,7 @@
 
 import finding.walk.{Problem, Walk}
 import places.disk
+import places.entry.{Entry}
 
 type Weight {
   bytes: Int = 0      // the sizes of the files, added up
@@ -14,42 +15,60 @@ type Weight {
   problems: List[Problem] = [] // what couldn't be looked at, and isn't counted
 }
 
-// Two names for one file (hard links) count as two files, and their bytes once.
-fn weigh(walk_: Walk) -> Weight {
-  var w = walk_
-  var out = Weight()
-  var seen: Map[String, Bool] = {}
-  while true {
-    w.next()
-    let e = match w.entry {
-      some(e) -> e
-      none -> break
-    }
+type Scale {
+  weight: Weight = Weight()
+  seen: Map[String, Bool] = {}
+
+  // Two names for one file (hard links) count as two files, and their bytes once.
+  var fn add(self, e: Entry) {
     let info = e.info() catch problem {
-      match problem.kind {
-        NotFound -> {} // it has gone since
-        _ -> out.problems.push(Problem(e.path, problem))
-      }
-      continue
+      self.weight.problems.push(Problem(e.path, problem))
+      return
     }
     match e.kind {
-      Folder -> out.folders += 1
-      Link -> out.links += 1
-      _ -> out.files += 1
+      Folder -> self.weight.folders += 1
+      Link -> self.weight.links += 1
+      _ -> self.weight.files += 1
     }
     if e.kind != disk.Folder and info.links > 1 {
       let key = "{info.disk} {info.number}"
-      if seen.has(key) {
-        continue
+      if self.seen.has(key) {
+        return
       }
-      seen[key] = true
+      self.seen[key] = true
     }
     if e.kind == disk.File {
-      out.bytes += info.size
+      self.weight.bytes += info.size
     }
-    out.disk_bytes += info.disk_size
+    self.weight.disk_bytes += info.disk_size
   }
-  for p in w.problems {
+}
+
+fn weigh(walk_: Walk) -> Weight {
+  var w = walk_
+  var out = Scale()
+  while true {
+    w.next()
+    match w.entry {
+      some(e) -> out.add(e)
+      none -> break
+    }
+  }
+  finished(out, w.problems)
+}
+
+// Of what was found already.
+fn all(entries: List[Entry], problems: List[Problem]) -> Weight {
+  var out = Scale()
+  for e in entries {
+    out.add(e)
+  }
+  finished(out, problems)
+}
+
+private fn finished(scale: Scale, problems: List[Problem]) -> Weight {
+  var out = scale.weight
+  for p in problems {
     out.problems.push(p)
   }
   out

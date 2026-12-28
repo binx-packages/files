@@ -85,6 +85,7 @@ type Copying {
   tells: (fn(Progress) -> Bool)? = none
   names: (fn(String) -> String)? = none
   processes: Int = 1
+  skips: Bool = false
 
   // ------------------------------------------------ settings
 
@@ -168,6 +169,14 @@ type Copying {
     out
   }
 
+  // Goes on after a file that can't be copied: `problems` of the answer has them.
+  // Without it, the copy stops at the first one.
+  fn skip_problems(self) -> Copying {
+    var out = self
+    out.skips = true
+    out
+  }
+
   // Copies so many files at the same time.
   fn cores(self, n: Int) -> Copying {
     var out = self
@@ -205,7 +214,7 @@ type Copying {
       set.follow = true
       set.once = true
     }
-    var c = Copier(set: self, to: to, way: Way(self.on_file, self.numbers(), self.moves), skip: set.skip_problems)
+    var c = Copier(set: self, to: to, way: Way(self.on_file, self.numbers(), self.moves), skip: self.skips or set.skip_problems)
     if self.counts {
       c.count(Finder([self.root], set).files().all())
     }

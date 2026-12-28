@@ -483,15 +483,40 @@ fn add(p: machine.Program, line: Line) -> machine.Program {
   w.p
 }
 
+// What the text of these parts always ends with, from its last dot: ".bx" for
+// `src/*.bx`. "" when that isn't known.
+fn ending(parts: List[Part]) -> String {
+  var codes: List[Int] = []
+  var i = parts.len()
+  while i > 0 {
+    i -= 1
+    let code = match parts[i] {
+      Letter(code) -> code
+      _ -> 0
+    }
+    if code == 0 or code == 47 or code >= 0x80 {
+      return ""
+    }
+    codes.push(code)
+    if code == 46 {
+      codes.reverse()
+      return String.from_bytes(codes) ?? ""
+    }
+  }
+  ""
+}
+
+let TRIES = 40
+
 /*
   The machines for all these patterns: one when it can be, so that a text is
   read only once. When its table would be larger than `most`, the patterns are
   cut in two halves, and so on. A pattern that needs a larger table alone has none.
   After too many tries the rest goes without: patterns can be made for that.
 */
-fn machines(lines: List[Line], most: Int) -> List[Machine] {
+fn machines(lines: List[Line], most: Int, most_tries: Int) -> List[Machine] {
   var out: List[Machine] = []
-  var tries = 40
+  var tries = most_tries
   var open: List[List[Line]] = lines.len() > 0 ? [lines] : []
   while open.len() > 0 {
     let some_lines = open.pop() ?? []

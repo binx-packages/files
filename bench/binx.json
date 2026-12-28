@@ -1,0 +1,9 @@
+{
+  "name": "files_bench",
+  "dependencies": {
+    "files": ".."
+  },
+  "permissions": {
+    "files": ["files", "c"]
+  }
+}

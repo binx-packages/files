@@ -13,7 +13,7 @@
 
 import ignoring.line.{Rule}
 import patterns.machine.{Machine}
-import patterns.reading.{Line, Matching, machines}
+import patterns.reading.{Line, Matching, TRIES, machines}
 
 type Rules {
   list: List[Rule]
@@ -23,59 +23,41 @@ type Rules {
   // Whether this path is ignored, itself or with a folder above it. Paths start
   // where the rules are: "src/main.bx". A folder ends with a `/`: "build/".
   fn ignores(self, path: String) -> Bool {
-    match self.why(path) {
-      some(rule) -> not rule.keeps
-      none -> false
-    }
+    let n = self.found(path)
+    n > 0 and not self.list[n - 1].keeps
   }
 
   // The rule that decides for this path; one that starts with `!` when it's kept
   // because of it. None when no rule is about it.
   fn why(self, path: String) -> Rule? {
-    let bytes = path.to_bytes()
-    let folder = path.ends_with("/")
-    let end = folder ? bytes.len() - 1 : bytes.len()
-    let whole = bytes.slice(0, end)
-
-    // What is in an ignored folder can't come back: git doesn't look inside. The
-    // paths are asked once about all the folders, and not again from the start
-    // for each, or a long path would take a time that grows with its square.
-    var found: List[List[Int]] = []
-    for m in self.paths {
-      found.push(m.folders(whole))
-    }
-    var start = 0
-    var count = 0
-    for i in 0..end {
-      if bytes.byte(i) != 47 {
-        continue
-      }
-      var n = 0
-      let name = bytes.slice(start, i)
-      for m in self.names {
-        let last = m.last(name, 0, true)
-        n = last > n ? last : n
-      }
-      for list in found {
-        let last = count < list.len() ? list[count] : 0
-        n = last > n ? last : n
-      }
-      if n > 0 and not self.list[n - 1].keeps {
-        return self.list[n - 1]
-      }
-      start = i + 1
-      count += 1
-    }
-    self.decides(whole, folder)
-  }
-
-  // The rule for this very path, without looking at the folders above it.
-  fn decides(self, path: Bytes, folder: Bool) -> Rule? {
-    let n = self.last(path, 0, name_at(path), folder)
+    let n = self.found(path)
     if n == 0 {
       return none
     }
     self.list[n - 1]
+  }
+
+  // Its number, from 1.
+  private fn found(self, path: String) -> Int {
+    let folder = path.ends_with("/")
+    let bytes = (folder ? path.slice(0, path.len() - 1) : path).to_bytes()
+
+    // What is in an ignored folder can't come back: git doesn't look inside. The
+    // paths are asked once about all the folders, and not again from the start
+    // for each, or a long path would take a time that grows with its square.
+    var above: List[Int] = []
+    for m in self.names {
+      above = larger(above, m.names(bytes))
+    }
+    for m in self.paths {
+      above = larger(above, m.folders(bytes))
+    }
+    for n in above {
+      if n > 0 and not self.list[n - 1].keeps {
+        return n
+      }
+    }
+    self.last(bytes, 0, name_at(bytes), folder)
   }
 
   // The last rule that matches, from 1; 0 for none. The folder of the rules ends
@@ -96,6 +78,21 @@ type Rules {
     }
     out
   }
+}
+
+// Of two numbers for each folder, the larger one. A list may be shorter: the rest
+// is 0.
+private fn larger(a: List[Int], b: List[Int]) -> List[Int] {
+  if a.len() < b.len() {
+    return larger(b, a)
+  }
+  var out = a
+  for i in 0..b.len() {
+    if b[i] > out[i] {
+      out[i] = b[i]
+    }
+  }
+  out
 }
 
 fn name_at(path: Bytes) -> Int {
@@ -142,5 +139,5 @@ fn read(text: Bytes, any_case: Bool, table: Int) -> Rules {
     }
     at = end + 1
   }
-  Rules(list, machines(names, table), machines(paths, table))
+  Rules(list, machines(names, table, TRIES), machines(paths, table, TRIES))
 }

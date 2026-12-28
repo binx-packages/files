@@ -80,6 +80,7 @@ type Settings {
   most: Int = -1
   skip_problems: Bool = false
   cores: Int = 1
+  weighs: Bool = false // everything is asked for its Info
 
   // On several cores: but not when what is found first changes the rest.
   fn goes_together(self) -> Bool {
@@ -228,7 +229,7 @@ fn plan(set: Settings) -> Plan! {
     first.push(Level("".to_bytes(), 0, rules.read(set.ignore_lines.to_bytes(), set.any_case, repository.TABLE)))
   }
   let asks = set.at_least >= 0 or set.at_most >= 0 or set.after > EVER or set.before < NEVER
-  let weighs = set.sort == Size or set.sort == Changed
+  let weighs = set.weighs or set.sort == Size or set.sort == Changed
   let custom = match set.by {
     some(_) -> true
     none -> false
