@@ -64,6 +64,7 @@ static binx_result failed(int code) {
     const char *what = NULL;
     switch (code) {
     case ENOENT: letter = 'n'; what = "no such file or folder"; break;
+    case ESTALE: letter = 'n'; what = "something else took its place"; break;
     case ENOTDIR: letter = 'n'; what = "a part of the path isn't a folder"; break;
     case EACCES: case EPERM: letter = 'p'; what = "permission denied"; break;
     case EROFS: letter = 'p'; what = "the disk can only be read"; break;
@@ -753,16 +754,21 @@ static int clear_one(DIR *dir, int64_t *left, int *code) {
 }
 
 /* Removes what is in a folder, and not the folder: up to `most` things, so that a
-   large one takes several calls. `+` and 1 when all is gone, else 0. It holds two
+   large one takes several calls. `+` and 1 when all is gone, else 0. Only when
+   `path` still leads to the folder with these two numbers, on every call: somebody
+   could have put a link to another folder there since it was looked at. It holds two
    descriptors, however deep it goes: the way back is `..`, when that is still the
    folder that it came from. There it reads the names again, and finds an empty
    folder where it was. */
-binx_result files_clear(binx_bytes path, int64_t most) {
+binx_result files_clear(binx_bytes path, int64_t most, int64_t disk, int64_t number) {
     place p;
     if (!enter(&p, path)) return failed(errno);
     int here = openat(p.from, p.rest, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     int code = here < 0 ? errno : 0;
     leave(&p);
+    struct stat own;
+    if (code == 0 && fstat(here, &own) != 0) code = errno;
+    if (code == 0 && ((int64_t)own.st_dev != disk || (int64_t)own.st_ino != number)) code = ESTALE;
     known_folder *above = NULL;
     size_t depth = 0, room = 0;
     int64_t left = most;
@@ -905,6 +911,20 @@ binx_result files_real(binx_bytes path) {
 #define SET_TIMES 2
 #define SET_OWNER 4
 
+static int set_mode(const place *p, mode_t mode, int how) {
+    if (fchmodat(p->from, p->rest, mode, how) == 0) return 0;
+    if (how == 0 || (errno != ENOTSUP && errno != EOPNOTSUPP)) return -1;
+
+    /* An older Linux can't do it without following: then never for a link. */
+    struct stat s;
+    if (fstatat(p->from, p->rest, &s, AT_SYMLINK_NOFOLLOW) != 0) return -1;
+    if (S_ISLNK(s.st_mode)) {
+        errno = ELOOP;
+        return -1;
+    }
+    return fchmodat(p->from, p->rest, mode, 0);
+}
+
 binx_result files_set(binx_bytes path, int64_t what, int64_t mode, int64_t changed, int64_t read_at, int64_t owner,
                       int64_t group, bool follow) {
     place p;
@@ -914,7 +934,7 @@ binx_result files_set(binx_bytes path, int64_t what, int64_t mode, int64_t chang
 
     /* The owner first: changing it takes away some permissions. */
     if (what & SET_OWNER && fchownat(p.from, p.rest, (uid_t)owner, (gid_t)group, how) != 0) code = errno;
-    if (code == 0 && what & SET_MODE && fchmodat(p.from, p.rest, (mode_t)mode, 0) != 0) code = errno;
+    if (code == 0 && what & SET_MODE && set_mode(&p, (mode_t)mode, how) != 0) code = errno;
     if (code == 0 && what & SET_TIMES) {
         int64_t second = 1000000000;
         struct timespec t[2];

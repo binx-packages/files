@@ -279,7 +279,7 @@ type Copying {
       LeaveAlone -> Copied(skipped: 1)
       Refuse -> Conflict("could not move to \"{self.to}\": it exists already")
       Clear -> {
-        removing.remove(to, there.kind == disk.Folder)
+        removing.remove(to, there)
         disk.rename(from, to, true) ? Copied(renamed: true) : none
       }
     }
@@ -738,7 +738,7 @@ type Copier {
     }
     match self.set.on_folder {
       Merge -> {}
-      Clear -> disk.clear(to)
+      Clear -> disk.clear(to, there)
       LeaveAlone -> return Made(info, false, true)
       Refuse -> return Conflict("could not make the folder \"{paths.shown(to)}\": it exists already")
     }
@@ -765,13 +765,13 @@ type Copier {
 
   private fn like_the_old_one(self, l: Later) -> ! {
     if self.set.owner {
-      disk.set_owner(l.to, l.info.owner, l.info.group, true)
+      disk.set_owner(l.to, l.info.owner, l.info.group, false)
     }
     if self.set.permissions {
-      disk.set_mode(l.to, l.info.mode)
+      disk.set_mode(l.to, l.info.mode, false)
     }
     if self.set.times {
-      disk.set_times(l.to, l.info.changed_ns, l.info.read_ns, true)
+      disk.set_times(l.to, l.info.changed_ns, l.info.read_ns, false)
     }
   }
 }

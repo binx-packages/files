@@ -24,7 +24,7 @@ extern fn files_write(path: Bytes, data: Bytes, at: Int, mode: Int) -> String
 extern fn files_copy(from: Bytes, to: Bytes, at: Int, count: Int, how: Int) -> String
 extern fn files_make_folder(path: Bytes, mode: Int) -> String
 extern fn files_remove(path: Bytes, folder: Bool) -> String
-extern fn files_clear(path: Bytes, most: Int) -> String
+extern fn files_clear(path: Bytes, most: Int, disk: Int, number: Int) -> String
 extern fn files_rename(from: Bytes, to: Bytes, keep: Bool) -> String
 extern fn files_link(target: Bytes, path: Bytes, hard: Bool) -> String
 extern fn files_read_link(path: Bytes) -> Bytes
@@ -290,10 +290,11 @@ fn remove(path: Bytes, folder: Bool) -> ! {
   checked("remove", path, files_remove(path, folder))
 }
 
-// Everything in a folder, but not the folder. It never goes through a link.
-fn clear(path: Bytes) -> ! {
+// Everything in a folder, but not the folder. It never goes through a link, and
+// `it` is what was seen at `path`: when something else is there now, it stays.
+fn clear(path: Bytes, it: Info) -> ! {
   while true {
-    let answer = files_clear(path, AT_A_TIME)
+    let answer = files_clear(path, AT_A_TIME, it.disk, it.number)
     checked("remove what is in", path, answer)
     if answer.byte(1) == 1 {
       return
@@ -333,8 +334,8 @@ private fn rest(what: String, path: Bytes, answer: Bytes) -> Bytes! {
   answer.slice(1, answer.len())
 }
 
-fn set_mode(path: Bytes, mode: Int) -> ! {
-  checked("change the permissions of", path, files_set(path, 1, mode, 0, 0, 0, 0, true))
+fn set_mode(path: Bytes, mode: Int, follow: Bool) -> ! {
+  checked("change the permissions of", path, files_set(path, 1, mode, 0, 0, 0, 0, follow))
 }
 
 // A moment as disks have it: nanoseconds since 1970.

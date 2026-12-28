@@ -142,12 +142,13 @@ private fn one_root(search: Finder) -> String! {
 // in it. Fails with NotFound when there is nothing.
 fn remove(path: String) -> ! {
   let raw = path.to_bytes()
-  removing.remove(raw, disk.info(raw, false)?.kind == disk.Folder)
+  removing.remove(raw, disk.info(raw, false)?)
 }
 
 // Removes what is in a folder, and leaves the folder.
 fn clean_folder(path: String) -> ! {
-  disk.clear(path.to_bytes())
+  let raw = path.to_bytes()
+  disk.clear(raw, disk.info(raw, true)?)
 }
 
 // ================================================================ writing
@@ -221,7 +222,7 @@ fn set_changed(path: String, when: time.Time) -> ! {
 
 // "644" or "rw-r--r--".
 fn set_permissions(path: String, permissions: String) -> ! {
-  disk.set_mode(path.to_bytes(), modes.read(permissions))
+  disk.set_mode(path.to_bytes(), modes.read(permissions), true)
 }
 
 // The numbers of a user and a group: only an administrator may give files away.

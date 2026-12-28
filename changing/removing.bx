@@ -5,9 +5,11 @@
 import places.disk
 
 // A file, a link and not what it leads to, or a folder with all that is in it.
-fn remove(path: Bytes, folder: Bool) -> ! {
+// `it` is what was seen at `path`.
+fn remove(path: Bytes, it: disk.Info) -> ! {
+  let folder = it.kind == disk.Folder
   if folder {
-    disk.clear(path)
+    disk.clear(path, it)
   }
   disk.remove(path, folder)
 }

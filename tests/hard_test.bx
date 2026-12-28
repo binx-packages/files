@@ -3,6 +3,7 @@
   vanish, names that aren't text, and paths longer than the system takes.
 */
 
+import changing.removing
 import command
 import comparing.same
 import files
@@ -153,6 +154,30 @@ fn test_a_link_put_in_the_way() -> ! {
   stop.send(true)
   let _ = process.wait(child)
   assert_eq(files.files("{d}/others").len(), 50)
+}
+
+// The same for the folder itself, after it was looked at and before it's opened.
+fn test_a_link_in_the_place_of_the_folder_itself() -> ! {
+  let d = helping.tree(["mine/", "others/"])
+  fs.write("{d}/others/kept", "x")
+  let mine = "{d}/mine".to_bytes()
+  let seen = disk.info(mine, false)
+  files.move("{d}/mine", "{d}/aside")
+  files.link("{d}/others", "{d}/mine")
+
+  let gone: ! = removing.remove(mine, seen)
+  match gone {
+    err(NotFound) -> {}
+    _ -> assert(false)
+  }
+  assert_eq(files.files("{d}/others").len(), 1)
+
+  // Permissions and dates of a copied folder: not through a link either.
+  let before = files.info("{d}/others").mode
+  disk.set_mode(mine, 0, false) catch _ {}
+  disk.set_times(mine, 0, 0, false)
+  assert_eq(files.info("{d}/others").mode, before)
+  assert(files.info("{d}/others").changed_ns != 0)
 }
 
 fn swap(d: String, stop: Channel[Bool]) {

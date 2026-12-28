@@ -77,7 +77,7 @@ private fn fill(new: String, real: Bytes, mode: Int, how: Writing, write: fn(fs.
   }
   file.close()
   if mode >= 0 {
-    disk.set_mode(new.to_bytes(), mode)
+    disk.set_mode(new.to_bytes(), mode, false)
   }
   let _ = disk.rename(new.to_bytes(), real, how.only_new)
   if how.sync {
