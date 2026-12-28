@@ -907,10 +907,6 @@ binx_result files_real(binx_bytes path) {
     return out;
 }
 
-#define SET_MODE 1
-#define SET_TIMES 2
-#define SET_OWNER 4
-
 static int set_mode(const place *p, mode_t mode, int how) {
     if (fchmodat(p->from, p->rest, mode, how) == 0) return 0;
     if (how == 0 || (errno != ENOTSUP && errno != EOPNOTSUPP)) return -1;
@@ -925,25 +921,37 @@ static int set_mode(const place *p, mode_t mode, int how) {
     return fchmodat(p->from, p->rest, mode, 0);
 }
 
-binx_result files_set(binx_bytes path, int64_t what, int64_t mode, int64_t changed, int64_t read_at, int64_t owner,
-                      int64_t group, bool follow) {
+/* The answer after a change at `p`, which it leaves. */
+static binx_result changed(place *p, bool well) {
+    int code = well ? 0 : errno;
+    leave(p);
+    return code == 0 ? done() : failed(code);
+}
+
+/* `follow`, here and below: what a link leads to, and not the link. */
+binx_result files_set_mode(binx_bytes path, int64_t mode, bool follow) {
     place p;
     if (!enter(&p, path)) return failed(errno);
-    int code = 0;
-    int how = follow ? 0 : AT_SYMLINK_NOFOLLOW;
+    return changed(&p, set_mode(&p, (mode_t)mode, follow ? 0 : AT_SYMLINK_NOFOLLOW) == 0);
+}
 
-    /* The owner first: changing it takes away some permissions. */
-    if (what & SET_OWNER && fchownat(p.from, p.rest, (uid_t)owner, (gid_t)group, how) != 0) code = errno;
-    if (code == 0 && what & SET_MODE && set_mode(&p, (mode_t)mode, how) != 0) code = errno;
-    if (code == 0 && what & SET_TIMES) {
-        int64_t second = 1000000000;
-        struct timespec t[2];
-        t[0].tv_sec = (time_t)((read_at - (read_at % second + second) % second) / second);
-        t[0].tv_nsec = (long)((read_at % second + second) % second);
-        t[1].tv_sec = (time_t)((changed - (changed % second + second) % second) / second);
-        t[1].tv_nsec = (long)((changed % second + second) % second);
-        if (utimensat(p.from, p.rest, t, how) != 0) code = errno;
-    }
-    leave(&p);
-    return code == 0 ? done() : failed(code);
+binx_result files_set_owner(binx_bytes path, int64_t owner, int64_t group, bool follow) {
+    place p;
+    if (!enter(&p, path)) return failed(errno);
+    int how = follow ? 0 : AT_SYMLINK_NOFOLLOW;
+    return changed(&p, fchownat(p.from, p.rest, (uid_t)owner, (gid_t)group, how) == 0);
+}
+
+/* Nanoseconds since 1970; before it they're negative, and the part below a second isn't. */
+static struct timespec moment(int64_t ns) {
+    const int64_t second = 1000000000;
+    int64_t part = (ns % second + second) % second;
+    return (struct timespec){.tv_sec = (time_t)((ns - part) / second), .tv_nsec = (long)part};
+}
+
+binx_result files_set_times(binx_bytes path, int64_t changed_at, int64_t read_at, bool follow) {
+    place p;
+    if (!enter(&p, path)) return failed(errno);
+    const struct timespec t[2] = {moment(read_at), moment(changed_at)};
+    return changed(&p, utimensat(p.from, p.rest, t, follow ? 0 : AT_SYMLINK_NOFOLLOW) == 0);
 }

@@ -29,7 +29,9 @@ extern fn files_rename(from: Bytes, to: Bytes, keep: Bool) -> String
 extern fn files_link(target: Bytes, path: Bytes, hard: Bool) -> String
 extern fn files_read_link(path: Bytes) -> Bytes
 extern fn files_real(path: Bytes) -> Bytes
-extern fn files_set(path: Bytes, what: Int, mode: Int, changed: Int, read_at: Int, owner: Int, group: Int, follow: Bool) -> String
+extern fn files_set_mode(path: Bytes, mode: Int, follow: Bool) -> String
+extern fn files_set_times(path: Bytes, changed: Int, read_at: Int, follow: Bool) -> String
+extern fn files_set_owner(path: Bytes, owner: Int, group: Int, follow: Bool) -> String
 
 enum Kind {
   File = "file"
@@ -335,7 +337,7 @@ private fn rest(what: String, path: Bytes, answer: Bytes) -> Bytes! {
 }
 
 fn set_mode(path: Bytes, mode: Int, follow: Bool) -> ! {
-  checked("change the permissions of", path, files_set(path, 1, mode, 0, 0, 0, 0, follow))
+  checked("change the permissions of", path, files_set_mode(path, mode, follow))
 }
 
 // A moment as disks have it: nanoseconds since 1970.
@@ -345,9 +347,9 @@ fn ns(t: time.Time) -> Int {
 
 // In nanoseconds since 1970. `follow`: of what a link leads to.
 fn set_times(path: Bytes, changed: Int, read_at: Int, follow: Bool) -> ! {
-  checked("change the dates of", path, files_set(path, 2, 0, changed, read_at, 0, 0, follow))
+  checked("change the dates of", path, files_set_times(path, changed, read_at, follow))
 }
 
 fn set_owner(path: Bytes, owner: Int, group: Int, follow: Bool) -> ! {
-  checked("change the owner of", path, files_set(path, 4, 0, 0, 0, owner, group, follow))
+  checked("change the owner of", path, files_set_owner(path, owner, group, follow))
 }
