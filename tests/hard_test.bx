@@ -136,6 +136,44 @@ fn come_and_go(d: String, stop: Channel[Bool]) {
   }
 }
 
+// Another process puts a link in the place of a folder while it's removed: what
+// the link leads to is somebody else's, and stays.
+fn test_a_link_put_in_the_way() -> ! {
+  let d = helping.tree(["mine/", "aside/", "others/"])
+  for i in 0..50 {
+    fs.write("{d}/others/{i}", "x")
+  }
+  files.link("{d}/others", "{d}/link")
+  let stop: Channel[Bool] = channel()
+  let child = spawn swap(d, stop)
+  for _i in 0..1_500 {
+    fs.make_dir("{d}/mine/x/y") catch _ {}
+    files.clean_folder("{d}/mine") catch _ {}
+  }
+  stop.send(true)
+  let _ = process.wait(child)
+  assert_eq(files.files("{d}/others").len(), 50)
+}
+
+fn swap(d: String, stop: Channel[Bool]) {
+  while true {
+    for _i in 0..50 {
+      files.move("{d}/mine/x", "{d}/aside/x") catch _ {}
+      files.move("{d}/link", "{d}/mine/x") catch _ {}
+      files.move("{d}/mine/x", "{d}/link") catch _ {}
+      files.remove("{d}/aside/x") catch _ {}
+      if not files.is_link("{d}/link") {
+        files.remove("{d}/link") catch _ {}
+        files.link("{d}/others", "{d}/link") catch _ {}
+      }
+    }
+    match stop.receive_within(0) {
+      Message(_) -> return
+      _ -> {}
+    }
+  }
+}
+
 // 250 folders, one in the other: 5,000 bytes of path, where a call of the system
 // takes 1,024 (macOS) or 4,096 (Linux).
 fn test_very_deep() -> ! {

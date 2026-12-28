@@ -4,8 +4,8 @@
 Beside it, FOLDER.txt has the path of every file, and FOLDER-patterns.txt a hundred
 patterns.
 
-About 60,000 files in 6,000 folders (the number asked for), like a large project: sources, tests, logs,
-build folders, and a .gitignore with 40 lines. Always the same one.
+About ten files in each of so many folders, like a large project: sources, tests,
+logs, build folders, and a .gitignore with 40 lines. Always the same one.
 """
 import os
 import random

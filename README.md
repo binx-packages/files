@@ -32,7 +32,7 @@ binx add github.com/binx-packages/files
 binx allow files
 ```
 
-The package asks for two permissions: `files`, and `c`. BinX's own `fs` reads and writes files, and can't yet say what a name is (a file, a folder, a link), when it changed, or what its permissions are. 700 lines of C ask the system for that, in `c/disk.c`.
+The package asks for two permissions: `files`, and `c`. BinX's own `fs` reads and writes files, and can't yet say what a name is (a file, a folder, a link), when it changed, or what its permissions are. 900 lines of C ask the system for that, in `c/disk.c`.
 
 ## Contents
 
@@ -213,7 +213,7 @@ routes.matches("docs/a.md")                            // one of them
 routes.which("docs/a.md")                              // [1]: their places in the list
 ```
 
-Many patterns are read at once: a hundred take about four times as long as one. `could_be_in(folder)` says whether something in that folder could match. `files.escape("a*b")` makes a pattern that finds only that text. A text that isn't a pattern, as `[a`, fails with `Invalid`, and says why.
+Many patterns are read at once: a hundred take about three times as long as one. `could_be_in(folder)` says whether something in that folder could match. `is_plain()` says whether a pattern has no star or other sign in it. `files.escape("a*b")` makes a pattern that finds only that text. A text that isn't a pattern, as `[a`, fails with `Invalid`, and says why.
 
 `pattern_with`, `patterns_with` and `glob_with` take the settings:
 
@@ -364,7 +364,7 @@ For a log or a file that doesn't matter, `fs.write` is quicker.
 
 ```binx
 let i = files.info("photo.jpg")
-print("{i.size} bytes, {i.changed().format("Y-m-d")}, {i.permissions()}")   // 48213 bytes, 2026-12-01, rw-r--r--
+print("{i.size} bytes, {i.changed().format("YYYY-MM-DD")}, {i.permissions()}")   // 48213 bytes, 2026-12-01, rw-r--r--
 ```
 
 | | |
@@ -417,9 +417,89 @@ These look at the text alone.
 | `files.relative("a/b", "a/c/d")` | `"../c/d"`: from the first folder to the second path |
 | `files.is_in("uploads/x", "uploads")` | `true`, and `false` for `"uploads/../x"` |
 
-@@COMPARED@@
+## Compared with Go, Rust and PHP
 
-@@SPEED@@
+Rust has a package for each part, Go several, and Laravel and Symfony share the work. A name in a cell is the package that does it.
+
+| | files | Rust | Go | PHP |
+|---|---|---|---|---|
+| Walk a tree, skip a folder, limits of depth | yes | walkdir, ignore | `WalkDir`, depth by hand | Finder |
+| Contents first, stay on one disk | yes | walkdir | no | no |
+| Follow links, never in circles | yes | walkdir, ignore | no | follows, no check |
+| Problems beside the files | yes | walkdir, ignore | in your function | left out, or it stops |
+| Search on several cores | yes, in order | ignore, in no order | no | no |
+| By size, date, text inside | yes | size in ignore | no | Finder |
+| By type of file | 233 types | ignore | no | no |
+| Sort by name, size, date; as people count | yes | your own function | name | Finder |
+| `**`, `{a,b}`, `[a-z]` | yes | globset | doublestar | Finder, for the name |
+| Many patterns at once, and which | yes | globset | no | no |
+| `.gitignore` in every folder, and above | yes | ignore | one file: go-gitignore | Finder |
+| `.git/info/exclude`, somebody's own rules | yes | ignore | no | no |
+| Which line ignores a path | yes | ignore | go-gitignore | no |
+| Copy and move a folder | yes | fs_extra | otiai10/copy, only copies | Laravel |
+| Progress | yes | fs_extra | no | no |
+| Skip, replace, only newer | yes | skip or replace | your own function | no |
+| A replaced file is never half written | yes | no | no | no |
+| Copies that share the disk's blocks | yes | fs_extra | otiai10/copy, on Linux | no |
+| Copy on several cores | yes | no | otiai10/copy | no |
+| Write whole or not at all | yes | other packages | other packages | `File::replace` |
+| Compare folders, find equal files | yes | other packages | other packages | no |
+| Names that aren't UTF-8 | yes | yes | yes | yes |
+| Your function called on several cores | no | ignore | no | no |
+| Copy from files inside the program | no | no | otiai10/copy | no |
+| Set the permissions of all that is copied | no | no | otiai10/copy | no |
+| Windows | no | yes | yes | yes |
+
+If you come from there:
+
+| There | Here |
+|---|---|
+| `Finder::create()->files()->in("src")->name("*.php")` | `files.find("src").files().name("*.php")` |
+| `->depth("< 3")`, `->size("> 10K")`, `->date("since yesterday")` | `.max_depth(3)`, `.at_least(10_001)`, `.changed_after(t)` |
+| `->ignoreDotFiles(false)`, `->ignoreVCSIgnored(true)` | `.hidden()`, `.gitignore()` |
+| `->sortByName(true)`, `->sortBySize()`, `->reverseSorting()` | `.sort("natural")`, `.sort("size")`, `.reversed()` |
+| `->contains("/regex/")` | `.contains(text)` is for text: use `.filter` for a regex |
+| `->ignoreUnreadableDirs()` | `.skip_problems()` |
+| `File::allFiles`, `files`, `directories`, `allDirectories` | `files.all_files`, `files`, `folders`, `all_folders` |
+| `File::copyDirectory`, `moveDirectory`, `deleteDirectory`, `cleanDirectory` | `files.copy`, `move`, `remove`, `clean_folder` |
+| `File::replace`, `File::hasSameHash`, `File::lastModified` | `files.write`, `files.same`, `files.info(path).changed()` |
+| `WalkDir::new(p).min_depth(1).sort_by_file_name()` | `files.find(p).hidden()` |
+| `it.skip_current_dir()`, `fs.SkipDir`, `fs.SkipAll` | `walk.skip_folder()`, `files.SkipFolder`, `files.Stop` |
+| `WalkBuilder::new(p).threads(8).build_parallel()` | `files.find(p).gitignore().cores(8)` |
+| `GlobSetBuilder`, `set.matches(path)` | `files.patterns(list)`, `.which(path)` |
+| `doublestar.Match(p, path)`, `doublestar.FilepathGlob(p)` | `files.matches(p, path)`, `files.glob(p)` |
+| `ignore.CompileIgnoreFile`, `MatchesPathHow` | `files.gitignore(folder)` or `files.rules(text)`, `.why(path)` |
+| `copy.Copy(a, b, copy.Options{Skip: ...})` | `files.copying_found(files.find(a).hidden().skip(...), b).run()` |
+| `dir::copy_with_progress(a, b, &options, f)` | `files.copying(a, b).progress(f).run()` |
+
+One difference in patterns: `a/**` is what is in `a`, and not `a`. In doublestar it's `a` too, and globset agrees with this package.
+
+## Speed
+
+On an Apple M1 with macOS, and files that the system still had in memory. "Tuned" is `binx build --unchecked`. Three runs of each, taking turns, the best one kept: `bench/run.sh`. Other programs were running (a load of 6 to 8, on 8 cores), so expect a tenth more or less. The tree has 65,918 files and folders, and the one that is copied and removed has 300 folders and about 3,000 files.
+
+| | files | files (tuned) | Go | Rust |
+|---|---|---|---|---|
+| walk (ms) | 183 | 183 | - | 166 |
+| walk, in order of name (ms) | 184 | 183 | 208 | 175 |
+| walk with .gitignore (ms) | 180 | 181 | - | 217 |
+| walk with .gitignore, 8 cores (ms) | 79 | 76 | - | 71 |
+| glob `**/*.bx` (ms) | 198 | 199 | 372 | 177 |
+| size of a folder (ms) | 248 | 243 | 380 | 272 |
+| size of a folder, 8 cores (ms) | 89 | 85 | - | - |
+| one pattern (ns a path) | 118 | 115 | 419 | 114 |
+| 100 patterns at once (ns a path) | 376 | 392 | 22,643 | 992 |
+| a .gitignore of 38 rules (ns a path) | 500 | 538 | 67,143 | 1,242 |
+| copy a folder (ms) | 527 | 502 | 492 | 526 |
+| remove a folder (ms) | 193 | 197 | 208 | 176 |
+
+The others: `WalkDir`, doublestar 4.10.9, go-gitignore and otiai10/copy 1.14.1 with Go 1.25.4; walkdir 2.5.1, ignore 0.4.35, globset 0.4.22, glob 0.3.4 and fs_extra 1.3.0 with Rust 1.100.1. A `-` is what that language has no usual package for, or what wasn't measured. All of them found the same files.
+
+- **Where Rust is quicker**: a plain walk by about a tenth, and its `glob` too. Nearly all the time there is the system reading folders.
+- **`.gitignore`, sizes and many patterns** are quicker here. On macOS the sizes of a whole folder come with its names, in one question to the system. On Linux it asks for each file, as the others do.
+- **Copying** is as quick as Go and Rust: it's the disk that works. fs_extra doesn't keep the dates, and the two others do.
+- Several cores help until three or four: 176 ms with one, 105 with two, 78 with four, 82 with eight. More of them wait for the same disk.
+- Tuned gains next to nothing: the time isn't in checks.
 
 ## How it works
 
@@ -446,7 +526,7 @@ These look at the text alone.
 
 `./test.sh` runs the tests and requires every line of the package to run. Some of what they do:
 
-- **git**: 1,000 random trees with random `.gitignore` files, and what `git check-ignore` says about @@GIT@@ paths in them, with and without tables, and some of the trees on a real disk. `tools/git` makes more: 6,000 trees gave the same answers too.
+- **git**: 1,000 random trees with random `.gitignore` files, and what `git check-ignore` says about 13,714 paths in them, with and without tables, and some of the trees on a real disk. `tools/git` makes more: 6,000 trees gave the same answers too.
 - **doublestar and globset**: 15,263 patterns and paths where both say the same. `tools/globs` made 620,000 for a longer run. Where these two differ, `tests/patterns_test.bx` says which answer is this package's.
 - **Trees that go wrong**: links in circles, closed folders, files that vanish while they're looked at, names that aren't text, 250 folders one in the other, a full move from one disk to another.
 - **Patterns written to be slow**, and random ones.

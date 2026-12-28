@@ -427,7 +427,7 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
     }
     if (flags & SORTED) qsort(items, count, sizeof *items, by_name);
 
-    bool prefix_is_text = is_text(prefix.data, prefix.len);
+    bool prefix_is_text = is_text((const char *)prefix.data, prefix.len);
     text out = {0};
     add(&out, "+", 1);
     add_number(&out, (uint64_t)own.st_dev, 10);
@@ -464,10 +464,10 @@ binx_result files_list(binx_bytes path, binx_bytes prefix, int64_t flags) {
         if (!h) break;
         size_t start = out.len;
         if (text_too) {
-            add(&out, prefix.data, prefix.len);
+            add(&out, (const char *)prefix.data, prefix.len);
             add(&out, items[i].name, len);
         } else {
-            add_shown(&out, prefix.data, prefix.len);
+            add_shown(&out, (const char *)prefix.data, prefix.len);
             add_shown(&out, items[i].name, len);
         }
         if (out.full) break;
@@ -574,7 +574,7 @@ binx_result files_write(binx_bytes path, binx_bytes data, int64_t at, int64_t mo
     int fd = openat(p.from, p.rest, how, (mode_t)mode);
     leave(&p);
     if (fd < 0) return failed(errno);
-    int code = write_all(fd, data.data, data.len, at) ? 0 : errno;
+    int code = write_all(fd, (const char *)data.data, data.len, at) ? 0 : errno;
     if (close(fd) != 0 && code == 0) code = errno;
     return code == 0 ? done() : failed(code);
 }

@@ -21,6 +21,17 @@ fn test_ignores() {
   assert(not r.ignores("main.bx"))
 }
 
+// Keeping a folder doesn't keep all that is in it.
+fn test_a_folder_that_is_kept() {
+  let r = files.rules("*.log\n!logs/\n")
+  assert(r.ignores("logs/a.log"))
+  assert(not r.ignores("logs/a.txt"))
+  match r.why("logs/a.log") {
+    some(rule) -> assert_eq(rule.line, 1)
+    none -> assert(false)
+  }
+}
+
 // Without a table, for a file that would need one too large.
 fn test_without_a_table() {
   let r = rules.read("*.log\n!keep.log\n/build/\nold/\n".to_bytes(), false, 0)

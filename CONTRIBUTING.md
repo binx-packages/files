@@ -14,7 +14,7 @@ One rule comes before all others: **never lose a file**. When something isn't su
 
 - A change to `.gitignore` (`ignoring/`) also runs against more trees than the repository has: `python3 tools/git/make.py 6000 7 > tests/data/git.txt`, then `binx test tests/git_test.bx`, and back to the file that was there. When git and the package differ, git is right.
 - A change to patterns (`patterns/`) does the same with `tools/globs`, which says at its top how to run it.
-- A change to `c/disk.c` runs on macOS and on Linux.
+- A change to `c/disk.c` runs on macOS and on Linux, and through `tools/memory`.
 - A change that touches speed comes with the numbers of `bench/run.sh` before and after.
 
 The files of `tests/data/`, `finding/types.bx` and `patterns/cases.bx` are written by the programs in `tools/`. Don't edit them by hand: to add a type of file that ripgrep doesn't have, add it to `OWN` in `tools/types/make.py`.
