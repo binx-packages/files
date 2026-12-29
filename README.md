@@ -1,6 +1,6 @@
 # files
 
-Many files at once, for [BinX](https://binx-lang.org): find them, match their names, copy and move whole folders, follow `.gitignore`, compare. If you know Symfony's `Finder` or Laravel's `File`, you know most of this package.
+Many files at once, for [BinX](https://binx-lang.org): find them, match their names, copy and move whole folders, follow `.gitignore`, compare.
 
 ```binx
 import files
